@@ -21,6 +21,57 @@ that move underneath you without your having edited anything.
 
 ---
 
+## 2026-11-21 — A memory brake on heavy jobs
+
+### Added
+
+- **Heavy jobs wait briefly when the machine is short of memory.** Before a
+  Claude agent runs a memory-heavy command (eslint, tsc, vitest, jest,
+  `playwright test`, a production build, xcodebuild, gradle, or an
+  `npm run lint/test/build/typecheck`-style script), and before Build Studio
+  starts a server-run xcodebuild suite, it checks free memory with
+  `memory_pressure`. Under 20 % free it waits; between 20 and 30 % it waits
+  only if two heavy jobs are already running. It re-checks every 10 seconds
+  and never waits longer than 3 minutes before letting the job run anyway. It
+  never refuses a command. Prompted by a type-aware eslint run that peaked at
+  3.4 GB while other projects' stacks and e2e runs were up, and ran the
+  machine out of memory.
+- **Every wait is logged** to `~/.build-studio/heavy-gate.jsonl` with the job
+  name, how long it waited and free memory before and after, so the cost of
+  the brake can be checked. Command lines are not logged.
+
+### Changed
+
+- **Claude agents start with an extra `--settings` file**
+  (`<logs>/agent-heavy-gate.settings.json`) that installs the brake as a
+  `PreToolUse` hook on Bash. It applies to Build Studio's agents only, not to
+  your own Claude sessions in the same checkout. Every Bash call an agent makes
+  now costs about 0.1 s more; a heavy one with plenty of free memory about
+  0.3 s. Set `heavy_gate: false` in a project's `.build-studio/config.yaml` to
+  switch it off for that project.
+
+### Known issues
+
+- **Codex and OpenCode agents are not braked.** Neither CLI has a hook that
+  runs before a shell command. Most Codex agents are reviewers and light, but a
+  Codex QA agent running a suite is not covered.
+
+### Upgrade steps
+
+**In Build Studio** — sync and restart the project-servers (the same restart
+as the 2026-11-20 environment fix):
+
+```bash
+cd packages/desktop && node inject-resources.js --sync-only
+```
+
+then stop and start each project-server from the hub. Agents already running
+keep running without the brake; it applies from their next launch.
+
+**In each managed project** — nothing. The brake is on by default.
+
+---
+
 ## 2026-11-20 — QA preflight no longer assumes auth routes; the hub's environment stays out of projects
 
 ### Changed

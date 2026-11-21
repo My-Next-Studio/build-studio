@@ -6,6 +6,7 @@ const path = require('path');
 const { stripAnsi, renderPipePaneLog } = require('../tmux');
 const opencodeTelemetry = require('../opencode-telemetry');
 const codexTelemetry = require('../codex-telemetry');
+const heavyGate = require('../heavy-gate');
 const tokenPricing = require('../token-pricing');
 const obsidianWorklog = require('../obsidian-worklog');
 const agentScorecard = require('../agent-scorecard');
@@ -2516,11 +2517,26 @@ ${EFFICIENCY_INSTRUCTIONS}`,
       const eventsFileName = agentCli === 'opencode'
         ? path.join(logsPath, `${windowName}-${wf.id}.events.jsonl`)
         : null;
+      // Memory brake on the agent's heavy commands (lib/heavy-gate.js): a
+      // PreToolUse hook passed with --settings, so it reaches this agent and
+      // not the owner's own sessions in the same checkout. Claude only — codex
+      // and opencode have no such hook. `heavy_gate: false` in a project's
+      // config.yaml switches it off.
+      let settingsFlag = '';
+      if (agentCli === 'claude' && config.heavy_gate !== false) {
+        try {
+          const settingsFile = path.join(logsPath, 'agent-heavy-gate.settings.json');
+          fs.writeFileSync(settingsFile, JSON.stringify(heavyGate.agentHookSettings(), null, 2) + '\n');
+          settingsFlag = ` --settings '${settingsFile}'`;
+        } catch (e) {
+          console.warn(`[heavy-gate] could not write the agent hook settings, launching without: ${e.message}`);
+        }
+      }
       const cliInvocation = agentCli === 'codex'
         ? `codex exec${dangerFlag}${modelFlag}${effortFlag} "$(cat '${promptFileName}')"`
         : agentCli === 'opencode'
           ? `opencode run --format json${dangerFlag}${modelFlag}${effortFlag} < '${promptFileName}' | tee '${eventsFileName}'`
-          : `claude --session-id ${cliSessionId}${dangerFlag}${modelFlag}${effortFlag} "$(cat '${promptFileName}')"`;
+          : `claude --session-id ${cliSessionId}${dangerFlag}${modelFlag}${effortFlag}${settingsFlag} "$(cat '${promptFileName}')"`;
       // Write prompt to a separate file to avoid shell escaping issues with backticks, quotes, etc.
       fs.writeFileSync(path.join(agentCwd, promptFileName), prompt, 'utf-8');
       ensureLauncherArtifactsIgnored(agentCwd);
@@ -2626,7 +2642,7 @@ ${unsetKey ? 'unset ANTHROPIC_API_KEY\n' : ''}if ! command -v claude >/dev/null 
     if [ -x "$p/claude" ]; then PATH="$p:$PATH"; break; fi
   done
 fi
-${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}claude --resume ${cliSessionId}${dangerFlag}${modelFlag}${effortFlag} "$(cat '${resumePromptFile}')"
+${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}claude --resume ${cliSessionId}${dangerFlag}${modelFlag}${effortFlag}${settingsFlag} "$(cat '${resumePromptFile}')"
 `;
         fs.writeFileSync(path.join(agentCwd, resumeScriptName), resumeScript, { mode: 0o755 });
         agent.cliSessionId = cliSessionId;
@@ -9792,7 +9808,14 @@ You are QA. **Your job is to RUN the test suite and report test outcomes — not
       // while the AGENT ran the suite — but hoisting the run here moved the work
       // and left the hygiene behind. See qa-suite-run.js: it touches only this
       // project's device, and never resets the shared device set.
-      qaSuite.preflightSimulator(config.simulator.destination).then((pf) => {
+      qaSuite.preflightSimulator(config.simulator.destination).then(async (pf) => {
+        // The same memory brake the agents get (lib/heavy-gate.js): an
+        // xcodebuild test run started into an already full machine is what it
+        // exists to hold back. A few minutes at most, then the run goes ahead.
+        if (pf.ok && config.heavy_gate !== false) {
+          const gate = await heavyGate.waitForRoom({ job: 'xcodebuild', source: 'qa-suite', cwd: projectRoot });
+          if (gate.waitedMs > 0) console.log(`[heavy-gate] qa-suite waited ${Math.round(gate.waitedMs / 1000)}s for memory (free ${gate.freeAtStart}% → ${gate.freeAtGo}%${gate.gaveUp ? ', went ahead after the maximum wait' : ''})`);
+        }
         const step = wf.steps.qa_validation;
         if (!step || !step.suiteRun || step.suiteRun.status !== 'preparing') return;  // relaunched under us
         if (!pf.ok) {
