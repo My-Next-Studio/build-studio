@@ -259,8 +259,9 @@ function createMonitor(config, deps = {}) {
       // not evidence that running the command changes anything. See
       // classifyNpmFromAuditFix.
       //
-      // `--include=dev` is REQUIRED, not a preference. The project-server runs
-      // with NODE_ENV=production, and npm reads that as `--omit=dev`: the audit
+      // `--include=dev` is REQUIRED, not a preference. The project-server used to
+      // run with the hub's NODE_ENV=production (now stripped at startup,
+      // lib/hub-env.js), and npm reads that as `--omit=dev`: the audit
       // then reports zero vulnerabilities on a project whose every advisory is a
       // devDependency, and every row silently falls back to "could not tell".
       //

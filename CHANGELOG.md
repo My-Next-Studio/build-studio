@@ -21,9 +21,32 @@ that move underneath you without your having edited anything.
 
 ---
 
-## 2026-11-20 — QA preflight no longer assumes auth routes
+## 2026-11-20 — QA preflight no longer assumes auth routes; the hub's environment stays out of projects
+
+### Changed
+
+- **Agent shells, dev servers and test runs no longer start with
+  `NODE_ENV=production`.** It was the hub's own value, passed down through the
+  project-server into tmux. With it unset, `npm install` or `npm ci` run by an
+  agent now installs devDependencies, and a project backend started by hand in
+  an agent shell runs in development mode, as it would in your own terminal.
+  Dev servers started by a workflow already forced `NODE_ENV=development` and
+  are unchanged.
 
 ### Fixed
+
+- **A managed Next.js app started from a workflow no longer crashes with
+  "distDirRoot must stay inside the project root".** The packaged hub is itself
+  a Next.js server, and its internal variables, including
+  `__NEXT_PRIVATE_STANDALONE_CONFIG` with the hub's whole `next.config` and
+  `TURBOPACK=1`, reached every tmux window. Next reads that variable in place
+  of the project's own config, so the project's dev server or `next build`
+  ran with Build Studio's settings and died at start-up. QA then found nothing
+  on its port, ran 0 tests, and the step could not advance. It hit only when
+  the tmux server was started by a project-server, for example after
+  project-servers were restarted with no workflow sessions open. The
+  project-server now drops these variables at start-up and clears them from a
+  tmux server that is already running.
 
 - **QA no longer withholds the E2E suite from a healthy app over routes it
   does not have.** The QA role in the project template told QA to probe
@@ -38,7 +61,16 @@ that move underneath you without your having edited anything.
 
 ### Upgrade steps
 
-**In Build Studio** — nothing. The template is read when a project is set up.
+**In Build Studio** — sync and restart the project-servers for the
+environment fix:
+
+```bash
+cd packages/desktop && node inject-resources.js --sync-only
+```
+
+then stop and start each project-server from the hub. A tmux window that was
+already open keeps the old environment until it is closed. The QA template
+change needs nothing here: the template is read when a project is set up.
 
 **In each managed project** — the template is copied into a project when it
 is set up, so an existing project keeps the old preflight. Check whether a

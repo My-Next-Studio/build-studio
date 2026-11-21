@@ -12,6 +12,19 @@ const fs = require('fs');
 // `unset PORT` for the belt-and-suspenders half.
 delete process.env.PORT;
 
+// The hub's Next.js internals and NODE_ENV=production go the same way, and are
+// cleared from a tmux server that is already running, which keeps the
+// environment it started with (lib/hub-env.js).
+{
+  const { stripHubEnv, stripHubEnvFromTmux } = require('./lib/hub-env');
+  const stripped = stripHubEnv(process.env);
+  const fromTmux = stripHubEnvFromTmux((tmuxArgs) => require('child_process')
+    .execFileSync('tmux', tmuxArgs, { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }));
+  if (stripped.length || fromTmux.length) {
+    console.log(`[hub-env] removed hub variables: process ${stripped.join(', ') || 'none'}; tmux ${fromTmux.join(', ') || 'none'}`);
+  }
+}
+
 // Parse CLI args: --project <path> --port <port>
 const args = process.argv.slice(2);
 let projectRoot = null;
