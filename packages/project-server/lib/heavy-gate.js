@@ -133,11 +133,13 @@ function waitForRoomSync({ job, source, cwd, sampler = sample, sleep = sleepSync
   const started = now();
   const first = sampler();
   let s = first;
+  let waited = false;
   while (decide({ ...s, waitedMs: now() - started }) === 'wait') {
+    waited = true;
     sleep(POLL_MS);
     s = sampler();
   }
-  return finish({ job, source, cwd, started, first, last: s, now, log });
+  return finish({ job, source, cwd, started, waited, first, last: s, now, log });
 }
 
 /** The same, without blocking the event loop — for the project-server itself. */
@@ -145,17 +147,21 @@ async function waitForRoom({ job, source, cwd, sampler = sample, now = Date.now,
   const started = now();
   const first = sampler();
   let s = first;
+  let waited = false;
   while (decide({ ...s, waitedMs: now() - started }) === 'wait') {
+    waited = true;
     await delay(POLL_MS);
     s = sampler();
   }
-  return finish({ job, source, cwd, started, first, last: s, now, log });
+  return finish({ job, source, cwd, started, waited, first, last: s, now, log });
 }
 
-function finish({ job, source, cwd, started, first, last, now, log }) {
-  const waitedMs = now() - started;
+function finish({ job, source, cwd, started, waited, first, last, now, log }) {
+  // Only a real wait counts: the time spent sampling memory (~0.2 s) is not
+  // one, and logging it would put every heavy command in the log.
+  const waitedMs = waited ? now() - started : 0;
   const outcome = { job, waitedMs, freeAtStart: first.freePct, freeAtGo: last.freePct, heavyRunning: last.heavyRunning, gaveUp: waitedMs >= MAX_WAIT_MS };
-  if (waitedMs > 0) log({ source, cwd, ...outcome });
+  if (waited) log({ source, cwd, ...outcome });
   return outcome;
 }
 

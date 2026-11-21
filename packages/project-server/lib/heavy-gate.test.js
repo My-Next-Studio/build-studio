@@ -77,6 +77,15 @@ test('waitForRoomSync goes at once when there is room, and logs nothing', () => 
   assert.equal(logs.length, 0);
 });
 
+test('time spent sampling memory is not a wait, and is not logged', () => {
+  const c = clock();
+  const logs = [];
+  const slowSampler = () => { c.sleep(200); return { freePct: 35, heavyRunning: 5 }; };
+  const out = gate.waitForRoomSync({ job: 'tsc', sampler: slowSampler, sleep: c.sleep, now: c.now, log: (e) => logs.push(e) });
+  assert.equal(out.waitedMs, 0);
+  assert.equal(logs.length, 0);
+});
+
 test('waitForRoomSync waits for memory to free up, then logs the wait', () => {
   const c = clock();
   const logs = [];
