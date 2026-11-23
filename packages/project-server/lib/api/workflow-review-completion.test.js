@@ -186,7 +186,8 @@ test('accepting findings at the execution cap (skip) tells the delegated approve
   const region = executionCapRegion();
   const approve = region.indexOf("if (action === 'skip') {");
   assert.ok(approve > 0);
-  const branch = region.slice(approve, approve + 1400);
+  // The skip branch runs to the handler's closing refusal.
+  const branch = region.slice(approve, region.indexOf('return res.status(400)', approve));
   assert.match(branch, /override: true/);
   // The delegate must receive the override body, not the raw one.
   assert.match(branch, /handleExecutionAdvance\(wf, 'approve', notes, res, capBody\)/);

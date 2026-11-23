@@ -52,6 +52,15 @@ that move underneath you without your having edited anything.
   `.git/info/exclude`, so `git status` stays clean and nothing is committed. A
   skill the project keeps in `.agents/skills/` itself is left alone.
 
+### Fixed
+
+- **"Accept open findings & move on" at the fix-loop cap no longer lands you
+  back at the cap.** In a full-chain run, accepting at the cap moved on to the
+  next review (AC verification, security, final review), but that review
+  inherited the spent round budget: the first time it sent work back, the cap
+  fired again after a single fix round. Accepting now closes the loop and the
+  reviews after it get a budget of their own.
+
 ### Known issues
 
 - A merge conflict still stops the run. Merging the default branch into the

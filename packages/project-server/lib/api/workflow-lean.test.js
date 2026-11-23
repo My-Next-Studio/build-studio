@@ -432,3 +432,33 @@ test('owner checks are gathered from every report as it arrives', async () => {
     assert.deepEqual(srv.state.loadWorkflow().ownerChecks, [{ text: 'Inspect the fatal error screen', step: 'qa_validation' }]);
   } finally { await srv.close(); repo.clean(); }
 });
+
+// Accepting the open findings at the fix-loop cap closes that loop. The next
+// review that sends work back gets a budget of its own: it used to inherit the
+// spent one, and one fix round later the cap fired again (launch-studio LS-277,
+// 2026-11-23, a full-chain run: accepted qa_validation at round 6,
+// ac_verification sent it back, the cap fired at round 7).
+test('full chain: accepting the findings at the cap gives the next review loop a fresh budget', async () => {
+  const repo = makeFixtureRepo();
+  const srv = await mountRouter(repo.root);
+  try {
+    await srv.post('/api/workflow/start', { type: 'execution', input: 'LS-002', preset: 'full' });
+    const wf = srv.state.loadWorkflow();
+    wf.round = 6;
+    wf.fixSource = 'qa_validation';
+    wf.currentStep = 'review_cap_reached';
+    wf.steps.review_cap_reached = { status: 'blocked', cap: 'qa_validation', rounds: 6 };
+    wf.steps.qa_validation = { status: 'completed', agents: [{ role: 'QA', window: 'qa-validate-r5', status: 'done', feedback: BLOCKING_QA }] };
+    srv.state.saveWorkflow(wf);
+
+    const res = await srv.post('/api/workflow/advance', { action: 'skip' });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const after = srv.state.loadWorkflow();
+    assert.equal(after.capOverrides.length, 1);
+    assert.notEqual(after.currentStep, 'review_cap_reached');
+    // The next loop is measured from here: a fix round sent by the next review
+    // (round 7) is its first, not the seventh against a cap of 5.
+    assert.equal(after.capBaseRound, 5);
+    assert.ok((7 - after.capBaseRound) <= srv.config.max_review_rounds);
+  } finally { await srv.close(); repo.clean(); }
+});

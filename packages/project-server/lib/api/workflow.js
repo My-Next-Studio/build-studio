@@ -8000,6 +8000,12 @@ Fix only the issues raised. Commit your changes.`,
       // explicit choice — never what a plain approve does.
       if (action === 'skip') {
         wf.steps.review_cap_reached.status = 'skipped';
+        // Accepting closes this loop. The reviews after it (ac_verification,
+        // security, final review) get a budget of their own: without this the
+        // next one to find anything had a single fix round before the cap
+        // fired again, on a loop the owner had just accepted (launch-studio
+        // LS-277, 2026-11-23: accepted at round 6, back at the cap at round 7).
+        restartCapBudget(wf);
         wf.capOverrides = wf.capOverrides || [];
         wf.capOverrides.push({
           step: source, rounds, at: new Date().toISOString(),
