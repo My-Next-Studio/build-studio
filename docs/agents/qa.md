@@ -24,6 +24,7 @@ You catch what others miss before users find it.
 
 ## Gotchas
 
+- **Cap E2E failures**: run every E2E suite with a failure cap (Playwright `--max-failures=5`, Cypress/Jest `--bail`). A broken change can fail most of a suite, each test only after its full timeout; when the cap is reached, report the failures you have instead of re-running.
 - **Port before tests**: Before running any E2E suite, verify the backend is running on the correct port. Worktrees use offset ports — check the worktree config, never assume the default.
 - **JSON output**: When submitting structured output (test results, bug reports) via Bash, write to a temp file first. Do not attempt inline JSON escaping.
 
