@@ -58,6 +58,9 @@ const { ensureIgnoreRule } = require('../ignore-rule');
 const docBudget = require('../doc-budget');
 const { subagentUsage, withSubagents } = require('../subagent-usage');
 
+// QA's E2E failure cap (the e2eFailFast instruction in qa_validation).
+const E2E_MAX_FAILURES = 5;
+
 // Common instruction fragments injected into all agent prompts.
 // Placeholders {{CONTEXT_BUDGET}} and {{SOFT_THRESHOLD}} are replaced
 // per-agent in launchWorkflowAgents based on the resolved model's
@@ -9339,11 +9342,16 @@ Report honestly. Note: this step does NOT block — even Approved: no advances t
         .map(a => a.feedback).join('\n');
       const e2eAlreadyRan = taskE2EFeedback.length > 200; // substantial E2E feedback exists
 
+      // A broken change can make most of an E2E suite fail, each test only after its full timeout: one
+      // run spent over an hour that way on a one-worker suite. Every E2E run QA starts stops at a cap.
+      const e2eFailFast = `\n\n**Stop an E2E run early.** Whatever E2E command you run (one spec or the whole suite), cap its failures: `
+        + `Playwright \`--max-failures=${E2E_MAX_FAILURES}\`, or the runner's own equivalent (Cypress/Jest \`--bail\`). `
+        + `When the cap is reached, do not re-run the suite: report the failures you have, with the first failure's cause, as your findings.`;
       const e2eInstruction = e2eAlreadyRan
-        ? `\n\n**E2E tests were already run during task execution — do NOT re-run them.** The results are included below for reference. Only re-run E2E if the task execution report indicates they were NOT completed.\n\n### E2E results from task execution:\n${taskE2EFeedback.slice(0, 3000)}`
-        : playwrightConfigs.length
+        ? `\n\n**E2E tests were already run during task execution — do NOT re-run them.** The results are included below for reference. Only re-run E2E if the task execution report indicates they were NOT completed.\n\n### E2E results from task execution:\n${taskE2EFeedback.slice(0, 3000)}${e2eFailFast}`
+        : (playwrightConfigs.length
           ? '\nThen run any E2E/Playwright .spec.* files written for this PRD.'
-          : '\nThen run any browser or E2E tests written for this PRD, through the project\'s own test scripts.';
+          : '\nThen run any browser or E2E tests written for this PRD, through the project\'s own test scripts.') + e2eFailFast;
 
       // qa_validation.js_scope=changed: the JS tests the branch can affect, not
       // the whole suite, which the project's CI runs (lib/js-test-scope.js).
