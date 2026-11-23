@@ -217,7 +217,10 @@ export function NightlyTab() {
   const canInvestigate = !!selected && !!s && selected.outcome !== 'passed'
 
   return (
-    <div style={{ padding: '24px 32px', display: 'flex', flexDirection: 'column', gap: 18, fontFamily: 'var(--mono)', overflow: 'auto' }}>
+    // No overflow of its own: the Tests tab scrolls the whole page. With one,
+    // this panel became a shrinkable flex child there and was squeezed into a
+    // thin strip with its own scrollbar under a tall Suite health section.
+    <div style={{ padding: '24px 32px', display: 'flex', flexDirection: 'column', gap: 18, fontFamily: 'var(--mono)' }}>
       {/* Heading + Run now */}
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16 }}>
         <div>

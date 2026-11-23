@@ -40,6 +40,13 @@ that move underneath you without your having edited anything.
   name, how long it waited and free memory before and after, so the cost of
   the brake can be checked. Command lines are not logged.
 
+### Fixed
+
+- **The nightly-run panel on the Tests tab is readable again.** Under a tall
+  Suite health section it was squeezed into a thin strip at the bottom with a
+  scrollbar of its own. It now takes its full height and scrolls with the rest
+  of the tab.
+
 ### Changed
 
 - **Claude agents start with an extra `--settings` file**
@@ -66,7 +73,9 @@ cd packages/desktop && node inject-resources.js --sync-only
 ```
 
 then stop and start each project-server from the hub. Agents already running
-keep running without the brake; it applies from their next launch.
+keep running without the brake; it applies from their next launch. The Tests
+tab fix is in the hub: rebuild it (`npx next build` in `packages/hub`, then
+`node inject-resources.js` without `--sync-only`) and restart the app.
 
 **In each managed project** — nothing. The brake is on by default.
 
