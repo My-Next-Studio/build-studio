@@ -41,6 +41,7 @@ const { extractOwnerAction } = require('../owner-action');
 const { suggestBuilderRole, parseBuilderRoleHint } = require('../builder-role-hint');
 const { gitMergeNoFf, gitMergeSyncOrAbort, createMergeLock } = require('../git-merge');
 const mergeGateFix = require('../merge-gate-fix');
+const { syncAgentSkillLinks } = require('../agent-skill-links');
 const { extractFixPlan, checkFeedbackContract, rejectionOutcome, MAX_REJECTIONS } = require('../plan-contract');
 const { assertInside } = require('../path-guard');
 const { commitScorecard } = require('../scorecard-commit');
@@ -2478,6 +2479,11 @@ ${EFFICIENCY_INSTRUCTIONS}`,
       const inlinedSkills = agentSkills.inlineReferencedDefinitions(agent.instruction, {
         cli: agentCli, roots: [agentCwd, projectRoot], fs,
       });
+      // And list them natively for Codex, in this checkout (a worktree has its
+      // own .claude/skills): see agent-skill-links.js.
+      if (agentCli !== 'claude') {
+        try { syncAgentSkillLinks(agentCwd); } catch (e) { console.warn(`[workflow] could not link skills in ${agentCwd}: ${e.message}`); }
+      }
       if (inlinedSkills) {
         console.log(`[workflow] inlined .claude definitions for ${agent.role} (${agentCli}): ${inlinedSkills.length} chars`);
       }

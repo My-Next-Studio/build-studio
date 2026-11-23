@@ -21,7 +21,7 @@ that move underneath you without your having edited anything.
 
 ---
 
-## 2026-11-23 — A merge the gate refuses gets a fix round
+## 2026-11-23 — A merge the gate refuses gets a fix round; Codex sees project skills
 
 ### Changed
 
@@ -40,6 +40,17 @@ that move underneath you without your having edited anything.
   a full-chain (non-lean) run, and a gate line containing `PREFLIGHT FAILED` or
   `BLOCKED` (the machine is not ready, or the change needs the owner's
   decision).
+- **Codex now lists a project's Build Studio skills itself.** Codex reads a
+  project's skills from `.agents/skills/`, not `.claude/skills/`, so in a Codex
+  Draft session `draft_prd` was not among its skills: it knew the skill only
+  from the copy pasted into the opening prompt, and `/draft_prd` gave
+  "Unrecognized command". Each project-server now links every skill in
+  `.claude/skills/` from `.agents/skills/<name>` when it starts and before it
+  launches a non-Claude agent or Draft session. In Codex, invoke one with
+  `$draft_prd` or pick it from `/skills`; Codex has no slash command for a
+  skill. The links are per machine: each is listed in the repository's
+  `.git/info/exclude`, so `git status` stays clean and nothing is committed. A
+  skill the project keeps in `.agents/skills/` itself is left alone.
 
 ### Known issues
 
@@ -56,7 +67,11 @@ cd packages/desktop && node inject-resources.js --sync-only
 
 then stop and start each project-server from the hub (or restart the app).
 
-**In each managed project** — nothing required. A project whose gate can stop
+**In each managed project** — nothing to do for the skill links: they appear
+when the project-server restarts, and stay out of git. To remove them:
+`find .agents/skills -type l -lname '../../.claude/skills/*' -delete`.
+
+For the merge gate, nothing required either. A project whose gate can stop
 for reasons an agent cannot fix (a service down, a missing tool, an owner
 acknowledgement) should print `PREFLIGHT FAILED` or `BLOCKED` on that line, so
 the run stops for the owner instead of starting a fix round that cannot
@@ -67,6 +82,9 @@ succeed.
 - `lib/merge-gate-fix.js` decides from git's error text. Git's own `Not
   committing merge` line marks a hook refusal; keep it in the message you pass
   if you wrap `git merge`.
+- A skill link is recognised as Build Studio's by its exact target,
+  `../../.claude/skills/<name>`; only those are ever removed. Keep the target
+  form if you change `lib/agent-skill-links.js`.
 
 ## 2026-11-21 — A memory brake on heavy jobs
 

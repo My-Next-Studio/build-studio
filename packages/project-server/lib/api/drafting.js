@@ -20,6 +20,7 @@ const { findDraftSessionId } = require('../draft-session-id');
 const { stopAgent } = require('../interactive-session');
 const { readItem, refreshBacklogIndex } = require('../backlog');
 const agentSkills = require('../agent-skills');
+const { syncAgentSkillLinks } = require('../agent-skill-links');
 const { computeDraftDelta, formatDraftDelta } = require('../draft-delta');
 const { findTranscript } = require('../transcript-recovery');
 
@@ -395,6 +396,11 @@ function createDraftingRouter(config, state, tmuxOps, {
       }
     }
     const prompt = resuming ? resumePrompt(prior) + delta : freshPrompt();
+    // So the session lists the project's skills itself ($draft_prd, /skills),
+    // not only the copy inlined below. See agent-skill-links.js.
+    if (cli !== 'claude') {
+      try { syncAgentSkillLinks(projectRoot); } catch (e) { console.warn(`[draft] could not link skills for ${cli}: ${e.message}`); }
+    }
     const inlined = agentSkills.inlineReferencedDefinitions(prompt, { cli, roots: [projectRoot], fs });
     if (inlined) {
       console.log(`[draft] inlined .claude definitions for ${itemId || 'a new story'} (${cli}): ${inlined.length} chars`);

@@ -1146,6 +1146,15 @@ function startServer(projectRoot, opts = {}) {
       // real state instead of an empty light. No-ops without deployment.repo.
       monitor.prime();
       ciRuntime.prime();
+      // Codex reads a project's skills from .agents/skills, not .claude/skills.
+      try {
+        const links = require('./agent-skill-links').syncAgentSkillLinks(config.projectRoot);
+        if (links.linked.length || links.removed.length) {
+          console.log(`  Skills:  linked for Codex: ${links.linked.join(', ') || 'none'}${links.removed.length ? `; removed: ${links.removed.join(', ')}` : ''}`);
+        }
+      } catch (e) {
+        console.warn(`[skills] could not link .claude/skills for Codex: ${e.message}`);
+      }
       // Files a finished maintenance analysis, and restarts the runtime
       // baseline once its item has merged.
       ciMaintenance.startTicking();
