@@ -21,6 +21,53 @@ that move underneath you without your having edited anything.
 
 ---
 
+## 2026-11-23 — A merge the gate refuses gets a fix round
+
+### Changed
+
+- **A lean run whose merge is refused by the project's merge gate no longer
+  stops there.** When a `pre-merge-commit` hook refuses the merge to the default
+  branch (an unformatted file, a lint error, a failing test, a secret-scan hit),
+  the run goes back to its branch and starts a fix round: the builder's role
+  gets the gate's output, with instructions to make the gate pass without
+  weakening it. When the round reports, the merge is retried, with no further
+  review, since the gate re-runs every check. Up to 2 such rounds per run; after
+  that, or for anything else, the merge step stops with its error as before and
+  says why no fix round ran. This applies with auto-advance off too: the fix
+  agent starts, and the retried merge then waits for your approval as any
+  merge does.
+- **Not sent to an agent:** a merge conflict, a git failure outside the hook,
+  a full-chain (non-lean) run, and a gate line containing `PREFLIGHT FAILED` or
+  `BLOCKED` (the machine is not ready, or the change needs the owner's
+  decision).
+
+### Known issues
+
+- A merge conflict still stops the run. Merging the default branch into the
+  run branch and resolving it is agent work too, but is not automated yet.
+
+### Upgrade steps
+
+**In Build Studio** — the change is in the project-server:
+
+```bash
+cd packages/desktop && node inject-resources.js --sync-only
+```
+
+then stop and start each project-server from the hub (or restart the app).
+
+**In each managed project** — nothing required. A project whose gate can stop
+for reasons an agent cannot fix (a service down, a missing tool, an owner
+acknowledgement) should print `PREFLIGHT FAILED` or `BLOCKED` on that line, so
+the run stops for the owner instead of starting a fix round that cannot
+succeed.
+
+### Notes for forks
+
+- `lib/merge-gate-fix.js` decides from git's error text. Git's own `Not
+  committing merge` line marks a hook refusal; keep it in the message you pass
+  if you wrap `git merge`.
+
 ## 2026-11-21 — A memory brake on heavy jobs
 
 ### Added

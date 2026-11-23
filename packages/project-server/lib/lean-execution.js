@@ -179,6 +179,36 @@ Every finding fixed, or answered with a reason it is not a defect; the tests for
 }
 
 /**
+ * The prompt section for a fix round started by a refused merge: the run
+ * passed its review, then the project's pre-merge gate refused the merge
+ * (lib/merge-gate-fix.js). The merge is retried after this round, with no
+ * re-review: the gate re-runs every check.
+ */
+function leanMergeFixSection({ prdPath, gateOutput, defaultBranch, round, maxRounds }) {
+  const fence = '`'.repeat(4);
+  return `
+
+## MERGE GATE FIX — THE MERGE TO ${defaultBranch || 'main'} WAS REFUSED (fix round ${round} of ${maxRounds})
+
+This run passed its review, but the project's pre-merge gate (the pre-merge-commit hook) refused the merge. Its output is below. Your job is to make the gate pass on this branch, and nothing more. When you report, the merge is retried automatically; there is no further review, so the gate is what checks your fix.
+
+### Gate output
+${fence}
+${String(gateOutput || '').replace(/`{4,}/g, '```')}
+${fence}
+
+### How to work
+- **Find the failing stage first.** The output names it, and often a full log: read the log before changing anything.
+- **Fix the cause with the smallest change that does it**: formatting, a lint error, a broken build, a failing test, a secret-scan hit in a fixture. Behaviour the PRD (${prdPath}) specifies stays as it is.
+- **Never weaken the gate to get through it**: no skipped, deleted or loosened tests, no edits to the gate's own scripts, hooks or config, no ignore entry for a real secret. If that is the only way through, change nothing and say so in the feedback: the owner decides.
+- **A failure your change did not cause** (a flaky test, a tool or service that is down): say so in the feedback with the evidence instead of working around it.
+- **Before you report, run the project's own check** if its agent instructions (AGENTS.md or CLAUDE.md) name one; otherwise re-run the failing stage's command.
+
+### Done means
+The failing stage passes when you run it, everything is committed on the current branch, and the feedback POST is sent, naming the cause and the fix commit.`;
+}
+
+/**
  * The header for qa_validation in a lean run, replacing the test-runner-only
  * header the full chain uses. The QA sections that follow it (suite commands,
  * gates, visual smoke, cleanup) apply unchanged.
@@ -255,6 +285,7 @@ module.exports = {
   leanFixReturnStep,
   leanTaskDescription,
   leanBuilderSection,
+  leanMergeFixSection,
   leanFixSection,
   leanReviewHeader,
   leanReviewSection,

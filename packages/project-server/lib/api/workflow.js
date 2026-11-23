@@ -40,6 +40,7 @@ const { killWindowSafely } = require('../tmux');
 const { extractOwnerAction } = require('../owner-action');
 const { suggestBuilderRole, parseBuilderRoleHint } = require('../builder-role-hint');
 const { gitMergeNoFf, gitMergeSyncOrAbort, createMergeLock } = require('../git-merge');
+const mergeGateFix = require('../merge-gate-fix');
 const { extractFixPlan, checkFeedbackContract, rejectionOutcome, MAX_REJECTIONS } = require('../plan-contract');
 const { assertInside } = require('../path-guard');
 const { commitScorecard } = require('../scorecard-commit');
@@ -1976,7 +1977,7 @@ ${EFFICIENCY_INSTRUCTIONS}`,
   // builder's role as one task, the builder orchestrates the fix, and the
   // re-review reads only what this round changes — so the round's starting
   // commit is recorded here.
-  function launchLeanFix(wf, feedback, notes) {
+  function launchLeanFix(wf, feedback, notes, { name = 'Fix the review findings' } = {}) {
     const builder = resolveBuilderRole(config, { role: wf.builderRole });
     let base = null;
     try {
@@ -1987,7 +1988,7 @@ ${EFFICIENCY_INSTRUCTIONS}`,
       lean: true,
       tasks: [{
         id: `lean-fix-r${wf.round || 1}`,
-        name: 'Fix the review findings',
+        name,
         description: feedback,
         notes: notes || null,
         roles: builder ? [builder.role] : [],
@@ -7779,7 +7780,29 @@ Fix only the issues raised. Commit your changes.`,
       if (!fresh) return mergeOutlivedWorkflow(wf, res, mergeErr);
       wf = fresh;
       if (mergeErr) {
-        wf.steps.merge_to_main = { status: 'error', error: `Failed to merge ${wf.branch} into ${def}: ${mergeErr.message}. Resolve manually (you are on ${def}; the run branch ${wf.branch} is intact).` };
+        const failed = `Failed to merge ${wf.branch} into ${def}: ${mergeErr.message}.`;
+        // A gate refusal the run branch can fix goes to a fix round, and the
+        // merge is retried when it reports (lib/merge-gate-fix.js).
+        let decision = mergeGateFix.mergeFixDecision(wf, mergeErr.message, { lean: lean.isLean(wf) });
+        if (decision.fix) {
+          try { run(['checkout', wf.branch]); } catch (e) {
+            decision = { fix: false, reason: `could not check out ${wf.branch} for a fix round: ${e.stderr ? String(e.stderr).trim() : e.message}` };
+          }
+        }
+        if (decision.fix) {
+          const max = mergeGateFix.MAX_MERGE_FIX_ROUNDS;
+          wf.mergeFixRounds = decision.round;
+          wf.steps.merge_to_main = { status: 'error', error: `${failed} Fix round ${decision.round} of ${max} started on ${wf.branch}; the merge is retried when it reports.`, mergeFixRound: decision.round };
+          wf.fixSource = 'merge_to_main';
+          wf.returnTo = null; // fixReturnStep would prefer it over fixSource
+          wf.mergeGateOutput = mergeGateFix.gateOutputTail(mergeErr.message);
+          // These rounds have their own cap; they do not spend the review loop's.
+          restartCapBudget(wf);
+          console.warn(`[workflow] merge_to_main: the gate refused ${wf.branch}; fix round ${decision.round} of ${max}`);
+          launchLeanFix(wf, wf.mergeGateOutput, null, { name: 'Fix what the merge gate refused' });
+          return res.json({ workflow: state.loadWorkflow() || wf, mergeFixRound: decision.round });
+        }
+        wf.steps.merge_to_main = { status: 'error', error: `${failed} Resolve manually (you are on ${def}; the run branch ${wf.branch} is intact). No automatic fix round: ${decision.reason}.` };
         state.saveWorkflow(wf);
         return res.status(500).json({ workflow: wf, error: `merge_to_main failed: ${mergeErr.message}` });
       }
@@ -11013,7 +11036,9 @@ Before adding new entries, scan existing files in docs/learnings/:
             instruction: leanTask ? `You are a ${resolvedRole.role}. Read your role definition at .claude/commands/${resolvedRole.command} first.
 
 PRD path: ${wf.prdPath}
-${lean.leanFixSection({ prdPath: wf.prdPath, findings: leanTask.description, notes: leanTask.notes })}
+${wf.fixSource === 'merge_to_main'
+  ? lean.leanMergeFixSection({ prdPath: wf.prdPath, gateOutput: leanTask.description, defaultBranch: wf.defaultBranch, round: wf.mergeFixRounds || 1, maxRounds: mergeGateFix.MAX_MERGE_FIX_ROUNDS })
+  : lean.leanFixSection({ prdPath: wf.prdPath, findings: leanTask.description, notes: leanTask.notes })}
 
 ${COMMIT_ON_CURRENT_BRANCH}
 

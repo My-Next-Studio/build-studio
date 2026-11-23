@@ -150,6 +150,93 @@ test('merge_to_main: a retry after a failed merge commits its docs on the run br
   }
 });
 
+// A lean run whose merge the gate refuses does not stop: the run branch goes to
+// a fix round with the gate's output, and the merge is retried when it reports.
+test('merge_to_main: a lean run whose merge the gate refuses gets a fix round, then the merge is retried', async () => {
+  const fx = makeFixtureRepo();
+  installHook(fx, { seconds: 0, exitCode: 1 });
+  const srv = await mountRouter(fx.root);
+  try {
+    stageLeanAtMerge(fx, srv);
+    const mainBefore = gitRev(fx.root, 'main');
+
+    const res = await srv.post('/api/workflow/advance', {});
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.mergeFixRound, 1);
+
+    let wf = srv.state.loadWorkflow();
+    assert.equal(wf.currentStep, 'fix_execution');
+    assert.equal(wf.fixSource, 'merge_to_main');
+    assert.equal(wf.mergeFixRounds, 1);
+    assert.match(wf.steps.merge_to_main.error, /Fix round 1 of 2 started on exec\/ls-002/);
+    assert.equal(wf.fixPlan.tasks[0].name, 'Fix what the merge gate refused');
+    assert.match(wf.fixPlan.tasks[0].description, /ci-check: 1 test failed \(fake\)/);
+    // The fix agent is told what the gate said, and that it must not weaken it.
+    const instruction = wf.steps.fix_execution.agents[0].instruction;
+    assert.match(instruction, /MERGE GATE FIX — THE MERGE TO main WAS REFUSED \(fix round 1 of 2\)/);
+    assert.match(instruction, /ci-check: 1 test failed \(fake\)/);
+    assert.match(instruction, /Never weaken the gate/);
+    // The fix round works on the run branch; main is untouched.
+    assert.equal(currentBranch(fx.root), 'exec/ls-002');
+    assert.equal(gitRev(fx.root, 'main'), mainBefore);
+
+    // The fix agent reports; approving the round returns to the merge, which
+    // now passes the gate.
+    wf.steps.fix_execution.agents = wf.steps.fix_execution.agents.map((a) => ({ ...a, status: 'done', feedback: '**All issues addressed:** yes' }));
+    srv.state.saveWorkflow(wf);
+    const approved = await srv.post('/api/workflow/advance', { action: 'approve' });
+    assert.equal(approved.status, 200, JSON.stringify(approved.body));
+    wf = srv.state.loadWorkflow();
+    assert.equal(wf.currentStep, 'merge_to_main');
+    assert.equal(wf.steps.merge_to_main.status, 'pending');
+
+    installHook(fx, { seconds: 0, exitCode: 0 });
+    const merged = await srv.post('/api/workflow/advance', { action: 'approve' });
+    assert.equal(merged.status, 200, JSON.stringify(merged.body));
+    assert.equal(srv.state.loadWorkflow().steps.merge_to_main.status, 'completed');
+    assert.notEqual(gitRev(fx.root, 'main'), mainBefore);
+  } finally {
+    await srv.close();
+    fx.clean();
+  }
+});
+
+test('merge_to_main: after two fix rounds a refused merge stops for the owner', async () => {
+  const fx = makeFixtureRepo();
+  installHook(fx, { seconds: 0, exitCode: 1 });
+  const srv = await mountRouter(fx.root);
+  try {
+    stageLeanAtMerge(fx, srv, { mergeFixRounds: 2 });
+    const res = await srv.post('/api/workflow/advance', {});
+    assert.equal(res.status, 500, JSON.stringify(res.body));
+    const wf = srv.state.loadWorkflow();
+    assert.equal(wf.currentStep, 'merge_to_main');
+    assert.equal(wf.steps.merge_to_main.status, 'error');
+    assert.match(wf.steps.merge_to_main.error, /No automatic fix round: 2 automatic fix round\(s\) already ran/);
+    assert.equal(currentBranch(fx.root), 'main');
+  } finally {
+    await srv.close();
+    fx.clean();
+  }
+});
+
+test('merge_to_main: a gate that stops on the machine, not the code, gets no fix round', async () => {
+  const fx = makeFixtureRepo();
+  installHook(fx, { seconds: 0, exitCode: 1, line: 'ci-check: PREFLIGHT FAILED — docker is installed but the daemon is not running' });
+  const srv = await mountRouter(fx.root);
+  try {
+    stageLeanAtMerge(fx, srv);
+    const res = await srv.post('/api/workflow/advance', {});
+    assert.equal(res.status, 500, JSON.stringify(res.body));
+    const wf = srv.state.loadWorkflow();
+    assert.equal(wf.currentStep, 'merge_to_main');
+    assert.match(wf.steps.merge_to_main.error, /No automatic fix round: the gate stopped on something outside the code/);
+  } finally {
+    await srv.close();
+    fx.clean();
+  }
+});
+
 test('router start: a merge left running by a stopped server becomes a retryable error', async () => {
   const fx = makeFixtureRepo();
   const srv0 = await mountRouter(fx.root);
@@ -244,14 +331,14 @@ async function waitFor(cond, timeoutMs = 5000) {
 // A pre-merge-commit hook outside the repo (core.hooksPath), so the working
 // tree stays clean. It marks that it started, prints like a CI summary, sleeps,
 // and exits with `exitCode`.
-function installHook(fx, { seconds, exitCode }) {
+function installHook(fx, { seconds, exitCode, line }) {
   const hook = path.join(fx.hooksDir, 'pre-merge-commit');
   fs.writeFileSync(hook, [
     '#!/bin/sh',
     `touch "${fx.hookStartedFile}"`,
     'echo "ci-check: running fake gate"',
     `sleep ${seconds}`,
-    exitCode === 0 ? 'echo "ci-check: all green"' : 'echo "ci-check: 1 test failed (fake)"',
+    `echo "${line || (exitCode === 0 ? 'ci-check: all green' : 'ci-check: 1 test failed (fake)')}"`,
     `exit ${exitCode}`,
     '',
   ].join('\n'));
@@ -285,6 +372,41 @@ function stageBugfixAtMerge(fx, srv) {
   });
 }
 
+// A lean execution run at merge_to_main: committed exec/ls-002 branch with its
+// PRD and Feature item, checked out.
+function stageLeanAtMerge(fx, srv, { mergeFixRounds = 0 } = {}) {
+  execFileSync('git', ['checkout', '-q', '-b', 'exec/ls-002'], { cwd: fx.root });
+  const files = {
+    'docs/prds/PRD-001-notes.md': '# PRD-001 Notes\n\n## Acceptance criteria\n- AC-1: a note can be saved\n',
+    'docs/backlog/LS-002.md':
+      '---\nid: LS-002\ntitle: Save notes\ntype: Feature\nstatus: In Progress\nprd: docs/prds/PRD-001-notes.md\n---\n\nSave a note.\n',
+    'src/notes.js': 'module.exports = (body) => String(body || "");\n',
+  };
+  for (const [rel, content] of Object.entries(files)) {
+    const abs = path.join(fx.root, rel);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, content);
+  }
+  execFileSync('git', ['add', '-A'], { cwd: fx.root });
+  execFileSync('git', ['commit', '-q', '-m', 'feat: LS-002 save notes'], { cwd: fx.root });
+
+  srv.state.saveWorkflow({
+    id: 'lean-merge-fix', type: 'execution', preset: 'lean', input: 'LS-002', itemId: 'LS-002',
+    prdPath: 'docs/prds/PRD-001-notes.md', currentStep: 'merge_to_main',
+    branch: 'exec/ls-002', defaultBranch: 'main', builderRole: 'Fullstack Dev',
+    round: 1, feedback: [], sessionName: 'wf-lean-merge-fix', mergeFixRounds,
+    steps: {
+      planning: { status: 'completed', agents: [] },
+      task_execution: { status: 'completed', agents: [] },
+      merge_for_review: { status: 'completed' },
+      qa_validation: { status: 'completed', agents: [] },
+      merge_to_main: { status: 'pending' },
+      capture_learnings: { status: 'pending', agents: [] },
+    },
+    taskExecution: { currentTaskIndex: 0, taskStates: { '0': { status: 'done', agents: [] } } },
+  });
+}
+
 function makeFixtureRepo() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-async-test-'));
   const hooksDir = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-async-hooks-'));
@@ -307,6 +429,7 @@ function makeFixtureRepo() {
       '.build-studio/run-state.json',
       '.build-studio/snapshots/',
       'docs/agent-status.json',
+      'tmp/', // agent launch scripts and logs, as in a managed project
       '',
     ].join('\n'),
     'docs/backlog/LS-001.md':
