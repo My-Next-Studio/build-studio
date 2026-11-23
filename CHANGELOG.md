@@ -51,6 +51,12 @@ that move underneath you without your having edited anything.
   skill. The links are per machine: each is listed in the repository's
   `.git/info/exclude`, so `git status` stays clean and nothing is committed. A
   skill the project keeps in `.agents/skills/` itself is left alone.
+- **QA stops an E2E run after 5 failures.** The `qa_validation` instruction and
+  the QA role now tell the agent to cap every E2E run's failures (Playwright
+  `--max-failures=5`, Cypress or Jest `--bail`) and, once the cap is reached,
+  to report the failures it has instead of re-running. A change that broke
+  sign-in made a one-worker suite fail test after test, each only at its
+  90-second timeout, and QA ran for over an hour before anyone stopped it.
 
 ### Fixed
 
