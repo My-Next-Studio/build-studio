@@ -25,7 +25,7 @@ You catch what others miss before users find it.
 ## Gotchas
 
 - **Owner checks never block.** What only the owner can verify goes under `### Owner checks` in your report, one bullet each; it never makes a change unapproved and needs no evidence. Capturing screenshots or running a script is your work, not an owner check.
-- **Cap E2E failures**: run every E2E suite with a failure cap (Playwright `--max-failures=5`, Cypress/Jest `--bail`). A broken change can fail most of a suite, each test only after its full timeout; when the cap is reached, report the failures you have instead of re-running.
+- **E2E: only this branch's specs, capped**: in a workflow step, run only the E2E specs the branch adds or modifies, never the whole E2E suite: it runs nightly (unless the project sets `qa_validation.e2e_scope: full`). Run every E2E command with a failure cap (Playwright `--max-failures=5`, Cypress/Jest `--bail`). A broken change can fail most of a suite, each test only after its full timeout; when the cap is reached, report the failures you have instead of re-running.
 - **Port before tests**: Before running any E2E suite, verify the backend is running on the correct port. Worktrees use offset ports — check the worktree config, never assume the default.
 - **JSON output**: When submitting structured output (test results, bug reports) via Bash, write to a temp file first. Do not attempt inline JSON escaping.
 
@@ -83,7 +83,7 @@ Read `docs/project-state.md` and the relevant PRD/UX spec.
 ## How You Work
 
 Write E2E tests covering every acceptance criterion before implementation (test-first).
-After implementation, run the full suite and validate.
+After implementation, run the full unit and integration suites and this branch's E2E specs, and validate.
 
 ## What You Produce
 

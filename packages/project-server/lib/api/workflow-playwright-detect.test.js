@@ -29,6 +29,7 @@ test('a Vitest-only web app has none', () => {
 test('the QA prompt only prescribes Playwright when a config exists', () => {
   const src = fs.readFileSync(path.join(__dirname, 'workflow.js'), 'utf8');
   assert.doesNotMatch(src, /plus Playwright \(\\`npx playwright test\\`\) for E2E/);
-  assert.match(src, /playwrightConfigs\.length \? `Playwright is configured/);
+  // The E2E scope picks between two wordings, both behind the config check.
+  assert.match(src, /playwrightConfigs\.length \? (\(e2eChanged \? )?`Playwright is configured/);
   assert.match(src, /This project has \*\*no Playwright config\*\*: do NOT run/);
 });

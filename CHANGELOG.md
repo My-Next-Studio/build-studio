@@ -21,7 +21,7 @@ that move underneath you without your having edited anything.
 
 ---
 
-## 2026-11-23 — A merge the gate refuses gets a fix round; Codex sees project skills
+## 2026-11-23 — A merge the gate refuses gets a fix round; no full E2E suite in workflows; Codex sees project skills
 
 ### Changed
 
@@ -57,6 +57,14 @@ that move underneath you without your having edited anything.
   to report the failures it has instead of re-running. A change that broke
   sign-in made a one-worker suite fail test after test, each only at its
   90-second timeout, and QA ran for over an hour before anyone stopped it.
+- **Workflows no longer run the full E2E suite.** QA validation and the builder
+  now run only the E2E specs the branch adds or modifies (listed with `git diff
+  --diff-filter=AM <default branch>...HEAD`), still with the 5-failure cap. QA's
+  first step used to send it to the project's `test:e2e` script, and the
+  builder's "complete test suite" requirement read the same way, so a project
+  with a large Playwright suite spent 30–90 minutes on it in every QA round. The
+  full E2E suite belongs to the nightly run. Unit, integration and every other
+  suite still run as before.
 
 ### Fixed
 
@@ -85,6 +93,19 @@ then stop and start each project-server from the hub (or restart the app).
 **In each managed project** — nothing to do for the skill links: they appear
 when the project-server restarts, and stay out of git. To remove them:
 `find .agents/skills -type l -lname '../../.claude/skills/*' -delete`.
+
+For the E2E scope, nothing required. A project with **no nightly E2E run**
+loses its only full E2E pass: either schedule one (Operations → Nightly, with a
+`nightly:` block in `.build-studio/config.yaml`) or keep the old behaviour with
+
+```yaml
+qa_validation:
+  e2e_scope: full
+```
+
+A project whose own copy of `.claude/commands/qa.md` predates this still says
+"run the full suite"; the step prompt wins, but replace the file from
+`templates/default/.claude/commands/qa.md` to keep them consistent.
 
 For the merge gate, nothing required either. A project whose gate can stop
 for reasons an agent cannot fix (a service down, a missing tool, an owner
