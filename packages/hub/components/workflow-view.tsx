@@ -2118,16 +2118,54 @@ function StepDetail({
       })()}
 
       {/* Error state — show retry for merge steps */}
-      {isCurrentStep && step.status === 'error' && (activeKey === 'merge_for_review' || activeKey === 'merge_to_main') && (
-        <ActionArea label="Merge failed:">
-          <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--red)', fontFamily: 'var(--mono)' }}>
-            {step.error || 'Unknown error'}
-          </div>
-          <button onClick={() => onAdvance('retry')} className="wf-btn primary">
-            Retry Merge
-          </button>
-        </ActionArea>
-      )}
+      {isCurrentStep && step.status === 'error' && (activeKey === 'merge_for_review' || activeKey === 'merge_to_main') && (() => {
+        // The gate refused the merge as weakening it and waits on the owner's
+        // acknowledgement (project-server lib/gate-ack.js). Approving here
+        // writes exactly that digest and retries the merge.
+        const ack = (step as { ackRequest?: { digest: string; items: { path: string; detail: string }[] } }).ackRequest
+        return (
+          <ActionArea label={ack ? 'Merge waits for your approval:' : 'Merge failed:'}>
+            {ack && (
+              <div style={{ marginBottom: 10, fontSize: 12, fontFamily: 'var(--mono)', color: 'var(--text)', lineHeight: 1.5 }}>
+                <div style={{ marginBottom: 6 }}>
+                  The merge gate flags this change as weakening it. Approve only if each item is intended:
+                </div>
+                <ul style={{ margin: '0 0 6px 18px', padding: 0 }}>
+                  {ack.items.map((it) => (
+                    <li key={`${it.path}:${it.detail}`}><code>{it.path}</code> — {it.detail}</li>
+                  ))}
+                </ul>
+                <div style={{ color: 'var(--muted)' }}>
+                  Approving acknowledges exactly this merge (digest {ack.digest.slice(0, 12)}…) and retries it. A changed merge asks again.
+                </div>
+              </div>
+            )}
+            <details style={{ marginBottom: 8 }} open={!ack}>
+              <summary style={{ fontSize: 11, color: 'var(--muted)', fontFamily: 'var(--mono)', cursor: 'pointer' }}>Gate output</summary>
+              <div style={{ marginTop: 6, fontSize: 12, color: 'var(--red)', fontFamily: 'var(--mono)', whiteSpace: 'pre-wrap' }}>
+                {step.error || 'Unknown error'}
+              </div>
+            </details>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {ack && (
+                <button
+                  onClick={() => {
+                    if (window.confirm(`Approve the ${ack.items.length} flagged change(s) and retry the merge?\n\n${ack.items.map((it) => `• ${it.path} — ${it.detail}`).join('\n')}`)) {
+                      onAdvance('acknowledge_gate', { digest: ack.digest, approvedBy: 'owner in the hub' })
+                    }
+                  }}
+                  className="wf-btn primary"
+                >
+                  Approve & retry merge
+                </button>
+              )}
+              <button onClick={() => onAdvance('retry')} className={ack ? 'wf-btn secondary' : 'wf-btn primary'}>
+                Retry Merge
+              </button>
+            </div>
+          </ActionArea>
+        )
+      })()}
 
       {/* Kickoff interview: its own card with an embedded terminal. Not a
           workflow agent, so neither the pending-step buttons nor StepActions

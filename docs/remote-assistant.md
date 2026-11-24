@@ -78,6 +78,24 @@ this conversation, and say what you did.
 | "Save the checks for later" / "Skip the checks" (at owner checks) | `POST <port>/api/workflow/advance` `{ "action": "save_for_later" }` / `{ "action": "skip" }` |
 | "I did the saved checks for FAZ-123" / "Drop them" | `DELETE <port>/api/work-queue/saved-checks/<id>?outcome=done` / `?outcome=skipped` (the id is in `queue.savedChecks`) |
 | "Start the next one" | if the previous run's step is `completed`: `POST <port>/api/workflow/finish` first, then `POST <port>/api/work-queue/<next.entryId>/start` |
+| "Approve the flagged changes" (the merge waits for a gate acknowledgement, see below) | `POST <port>/api/workflow/advance` `{ "action": "acknowledge_gate", "digest": "<steps.merge_to_main.ackRequest.digest>", "approvedBy": "owner via <channel>: <their words>" }`; it writes the acknowledgement and retries the merge |
+
+### A merge that waits for the owner's approval
+
+Some projects' merge gates refuse a change that weakens them (a skipped,
+deleted or loosened test, an edited gate file) until the owner acknowledges
+exactly that change. Then `steps.merge_to_main` has `status: "error"` and an
+`ackRequest` with the flagged `items` (`path`, `detail`) and the `digest`.
+
+Tell the owner each item in plain words: which file, what was flagged, and,
+from the run branch's diff (`git diff <default>...<branch> -- <path>`), what
+the change actually does, for instance a new test that only runs when an
+environment variable is set. Call `acknowledge_gate` only after the owner
+approves those items in this conversation. Put their words in `approvedBy`:
+it is kept on the run (`gateAcks`) and shown to them. Never acknowledge on
+your own judgement, however harmless the change looks: the acknowledgement is
+the owner's decision about their gate. A digest other than the stored one is
+refused; if the merge changes, a new refusal brings a new digest to approve.
 
 Rules that hold whatever the owner's words:
 

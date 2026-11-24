@@ -237,6 +237,48 @@ test('merge_to_main: a gate that stops on the machine, not the code, gets no fix
   }
 });
 
+// A gate that refuses a weakening change until the owner acknowledges it: the
+// refusal is kept on the step, and acknowledge_gate writes exactly that
+// digest, records who approved, and retries the merge.
+test('merge_to_main: acknowledge_gate writes the refusal\'s digest and retries the merge', async () => {
+  const fx = makeFixtureRepo();
+  const digest = 'd0d02134567babfad476d64b83dfbf138690450214859adac3afa3061e05ba0c';
+  const ackFile = path.join(fx.root, '.git', 'test-gate', 'acknowledgement');
+  installAckHook(fx, { ackFile, digest });
+  const srv = await mountRouter(fx.root);
+  try {
+    stageLeanAtMerge(fx, srv);
+    const mainBefore = gitRev(fx.root, 'main');
+
+    const refused = await srv.post('/api/workflow/advance', {});
+    assert.equal(refused.status, 500, JSON.stringify(refused.body));
+    let wf = srv.state.loadWorkflow();
+    assert.equal(wf.currentStep, 'merge_to_main', 'a BLOCKED refusal must not start a fix round');
+    assert.deepEqual(wf.steps.merge_to_main.ackRequest, {
+      digest, file: ackFile, items: [{ path: 'scripts/test/x.test.mjs', detail: '1 skip marker(s) added' }],
+    });
+
+    // Only exactly that digest, and only with an approver.
+    const wrong = await srv.post('/api/workflow/advance', { action: 'acknowledge_gate', digest: 'a'.repeat(64), approvedBy: 'owner' });
+    assert.equal(wrong.status, 400);
+    const anonymous = await srv.post('/api/workflow/advance', { action: 'acknowledge_gate', digest });
+    assert.equal(anonymous.status, 400);
+    assert.equal(fs.existsSync(ackFile), false);
+
+    const ok = await srv.post('/api/workflow/advance', { action: 'acknowledge_gate', digest, approvedBy: 'owner in the hub' });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    wf = srv.state.loadWorkflow();
+    assert.equal(wf.steps.merge_to_main.status, 'completed');
+    assert.notEqual(gitRev(fx.root, 'main'), mainBefore);
+    assert.equal(wf.gateAcks.length, 1);
+    assert.equal(wf.gateAcks[0].approvedBy, 'owner in the hub');
+    assert.equal(wf.gateAcks[0].digest, digest);
+  } finally {
+    await srv.close();
+    fx.clean();
+  }
+});
+
 test('router start: a merge left running by a stopped server becomes a retryable error', async () => {
   const fx = makeFixtureRepo();
   const srv0 = await mountRouter(fx.root);
@@ -370,6 +412,27 @@ function stageBugfixAtMerge(fx, srv) {
     },
     taskExecution: { currentTaskIndex: 0, taskStates: { '0': { status: 'done', agents: [] } } },
   });
+}
+
+// A gate that refuses as weakening, like phoclub's, until `ackFile` holds
+// `digest`; then it passes.
+function installAckHook(fx, { ackFile, digest }) {
+  const hook = path.join(fx.hooksDir, 'pre-merge-commit');
+  fs.writeFileSync(hook, [
+    '#!/bin/sh',
+    `if [ "$(cat '${ackFile}' 2>/dev/null)" = "${digest}" ]; then echo "ci-check: acknowledged by the owner"; exit 0; fi`,
+    'echo "ci-check: BLOCKED — this change weakens the gate (1 flagged item(s)):"',
+    'echo "   scripts/test/x.test.mjs — 1 skip marker(s) added"',
+    'echo ""',
+    // A quoted heredoc, so no shell's echo turns the literal \n into a newline.
+    "cat <<'EOF'",
+    `   mkdir -p '${path.dirname(ackFile)}' && printf '%s\\n' ${digest} > '${ackFile}'`,
+    'EOF',
+    'exit 1',
+    '',
+  ].join('\n'));
+  fs.chmodSync(hook, 0o755);
+  execFileSync('git', ['config', 'core.hooksPath', fx.hooksDir], { cwd: fx.root });
 }
 
 // A lean execution run at merge_to_main: committed exec/ls-002 branch with its

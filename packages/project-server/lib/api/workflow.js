@@ -41,6 +41,7 @@ const { extractOwnerAction } = require('../owner-action');
 const { suggestBuilderRole, parseBuilderRoleHint } = require('../builder-role-hint');
 const { gitMergeNoFf, gitMergeSyncOrAbort, createMergeLock } = require('../git-merge');
 const mergeGateFix = require('../merge-gate-fix');
+const gateAck = require('../gate-ack');
 const { syncAgentSkillLinks } = require('../agent-skill-links');
 const { extractFixPlan, checkFeedbackContract, rejectionOutcome, MAX_REJECTIONS } = require('../plan-contract');
 const { assertInside } = require('../path-guard');
@@ -7813,7 +7814,15 @@ Fix only the issues raised. Commit your changes.`,
           launchLeanFix(wf, wf.mergeGateOutput, null, { name: 'Fix what the merge gate refused' });
           return res.json({ workflow: state.loadWorkflow() || wf, mergeFixRound: decision.round });
         }
-        wf.steps.merge_to_main = { status: 'error', error: `${failed} Resolve manually (you are on ${def}; the run branch ${wf.branch} is intact). No automatic fix round: ${decision.reason}.` };
+        // A refusal that waits on the owner's acknowledgement keeps what it asks
+        // for, so the hub, or an agent relaying the owner's approval, can give
+        // it through acknowledge_gate (lib/gate-ack.js).
+        const ackRequest = gateAck.parseAckRequest(mergeErr.message);
+        wf.steps.merge_to_main = {
+          status: 'error',
+          error: `${failed} Resolve manually (you are on ${def}; the run branch ${wf.branch} is intact). No automatic fix round: ${decision.reason}.`,
+          ...(ackRequest ? { ackRequest } : {}),
+        };
         state.saveWorkflow(wf);
         return res.status(500).json({ workflow: wf, error: `merge_to_main failed: ${mergeErr.message}` });
       }
@@ -10396,6 +10405,25 @@ Set **Approved: no** with **Blocking: N** when any BLOCKING finding exists; thos
       const frFeedback = (wf.steps.final_review.agents || []).filter(a => a.feedback).map(a => a.feedback).join('\n\n');
       launchFixPlan(wf, 'final_review', frFeedback, notes, prdId);
       return res.json({ workflow: wf });
+    }
+
+    // The owner approves a merge the gate refused as weakening it: write exactly
+    // the acknowledgement that refusal asked for, record who approved, and
+    // retry the merge (lib/gate-ack.js). Body: { digest, approvedBy }.
+    if (wf.currentStep === 'merge_to_main' && action === 'acknowledge_gate') {
+      const step = wf.steps.merge_to_main || {};
+      if (step.status !== 'error') return res.status(400).json({ error: `merge_to_main is ${step.status || 'not started'}, not waiting for a gate acknowledgement` });
+      const approvedBy = typeof body.approvedBy === 'string' ? body.approvedBy.trim() : body.approvedBy;
+      try {
+        gateAck.writeAck({ projectRoot, request: step.ackRequest, digest: body.digest, approvedBy });
+      } catch (e) {
+        return res.status(400).json({ error: e.message });
+      }
+      wf.gateAcks = wf.gateAcks || [];
+      wf.gateAcks.push({ digest: step.ackRequest.digest, items: step.ackRequest.items, approvedBy, at: new Date().toISOString() });
+      state.saveWorkflow(wf);
+      console.log(`[workflow] gate acknowledgement ${step.ackRequest.digest.slice(0, 12)}… written (approved by: ${approvedBy}); retrying the merge`);
+      return mergeToMain(wf, res);
     }
 
     // Merge review branch to main — the "ship it" step (async: see mergeToMain)

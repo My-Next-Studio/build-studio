@@ -21,6 +21,42 @@ that move underneath you without your having edited anything.
 
 ---
 
+## 2026-11-24 — Approve a gate-flagged merge from the hub or a remote assistant
+
+### Added
+
+- **A merge the gate refuses as weakening it can be approved without a
+  terminal.** When a project's merge gate refuses a change that skips, deletes
+  or loosens a test or edits the gate, and waits for the owner's
+  acknowledgement, the merge step now lists the flagged items and offers
+  **Approve & retry merge**. It writes exactly the acknowledgement that refusal
+  asked for and retries the merge. A remote assistant running the queue for
+  the owner can do the same through the API once the owner approves in its
+  conversation: `POST /api/workflow/advance` with `{ "action":
+  "acknowledge_gate", "digest": …, "approvedBy": … }`, described in
+  `docs/remote-assistant.md`. The call must carry the digest the refusal
+  printed and say who approved and how; both are kept on the run as
+  `gateAcks`. It writes only inside the repository's git directory.
+
+### Upgrade steps
+
+**In Build Studio** — hub and project-server: rebuild the hub (`npx next build`
+in `packages/hub`), run `node inject-resources.js` without `--sync-only`, and
+restart the app.
+
+**In each managed project** — nothing to do. A project's gate gets the button
+when it prints its flagged items as indented `<path> — <detail>` lines under a
+line containing `BLOCKED`, and its acknowledgement as `printf '%s\n' <64-hex
+digest> > '<file in the git directory>'`, as phoclub's does.
+
+### Notes for forks
+
+- `acknowledge_gate` is an owner action. Agents in a workflow are never told
+  about it, and `docs/remote-assistant.md` allows it only on the owner's
+  approval in that conversation. The project-server API has no
+  authentication, so that rule and the digest check are what keep it the
+  owner's decision: keep both if you extend it.
+
 ## 2026-11-23 — A merge the gate refuses gets a fix round; no full E2E suite in workflows; Codex sees project skills
 
 ### Changed
