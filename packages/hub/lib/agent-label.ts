@@ -12,6 +12,9 @@ export interface AgentLaunchFields {
   actualModel?: string
   effort?: string | null
   advisor?: string | null
+  // Set when the group asked for an advisor but the project's settings make
+  // Claude Code drop it (packages/project-server/lib/claude-settings.js).
+  advisorBlocked?: { advisor: string; name: string; source: string } | null
 }
 
 const CLAUDE_FAMILIES = ['opus', 'sonnet', 'haiku', 'fable']
@@ -60,6 +63,7 @@ export function agentLaunchParts(a: AgentLaunchFields): string[] {
   if (model) parts.push(model)
   if (a.effort) parts.push(a.effort)
   if (a.advisor) parts.push(`advisor ${claudeModelName(a.advisor)}`)
+  else if (a.advisorBlocked) parts.push(`advisor off: ${a.advisorBlocked.name} set`)
   return parts
 }
 

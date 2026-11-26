@@ -67,9 +67,9 @@ that move underneath you without your having edited anything.
 
 - **Agents with an advisor are told when to use it.** Their prompt gains one
   line: consult the advisor before settling on an approach and before
-  reporting done. Claude Code's own tool description says this too, but under
-  Build Studio's long prompts a builder went a whole run without a single
-  call. Agents without an advisor are unaffected.
+  reporting done. Claude Code's own tool description says this too; the line
+  makes sure a long, prescriptive prompt doesn't crowd it out. Agents without
+  an advisor, or whose project settings disable it (see Fixed), are unaffected.
 - **Claude agent costs are about half what they showed.** Claude Code writes a
   response's usage on every content-block record of the transcript, and Build
   Studio summed every record, so a response counted once per block: measured
@@ -84,6 +84,18 @@ that move underneath you without your having edited anything.
 - **Prices:** Claude Fable 5.2 ($8/$40) and Claude Haiku 5.5 ($0.10/$0.50) are
   priced; Claude Sonnet 5.5 cache reads are $0.10 per million (were $0.20).
 
+### Fixed
+
+- **An advisor that could never run is no longer promised.** With
+  `DISABLE_TELEMETRY` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` set (in the
+  environment, `~/.claude/settings.json`, or the project's
+  `.claude/settings.json` / `settings.local.json`), Claude Code silently drops
+  `--advisor`. Agents were still told they had one; a builder that found no
+  advisor tool started Fable subagents to stand in for it instead, which cost
+  several dollars a run. Such an agent now launches without the advisor and
+  without that prompt line, and the Workflow tab says
+  "advisor off: DISABLE_TELEMETRY set" (the tooltip names the file).
+
 ### Upgrade steps
 
 **In Build Studio** — hub and project-server: rebuild the hub (`npx next build`
@@ -94,6 +106,10 @@ restart the app.
 by default. To change it or the fallback agent, add the `run_budget` block
 above to the project's config. A project that runs long, expensive runs on
 purpose should raise `max_usd` (or set it to 0) before its next run.
+A project with an advisor set in a step group needs telemetry on for it to
+work. To find the ones that turn it off:
+`grep -lE 'DISABLE_TELEMETRY|DISABLE_NONESSENTIAL_TRAFFIC' .claude/settings*.json`.
+Remove the variable to get the advisor, or leave it and the agents run without one.
 
 ### Notes for forks
 
@@ -103,6 +119,10 @@ purpose should raise `max_usd` (or set it to 0) before its next run.
 - `wf.fallbackLaunch` overrides every group's CLI, model and effort in
   `resolveStepLaunchSettings` and drops the advisor. It is set only by
   `budget_fallback`.
+- `claude-settings.js` `advisorBlocker(dir)` decides, at launch, whether
+  Claude Code will drop the advisor. A launch path that adds `--advisor` or
+  the ADVISOR prompt line must check it first, or the agent is promised a tool
+  it does not have.
 
 ## 2026-11-24 — Approve a gate-flagged merge from the hub or a remote assistant
 

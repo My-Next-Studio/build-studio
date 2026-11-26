@@ -43,6 +43,9 @@ interface WorkflowAgent {
   cliModel?: string | null
   /** The Claude Code advisor it was launched with, e.g. 'fable'. */
   advisor?: string | null
+  /** The advisor its group asked for, left off because the project's settings
+   *  set a variable that makes Claude Code drop it (`source` says where). */
+  advisorBlocked?: { advisor: string; name: string; source: string } | null
   /** A running agent's usage as of the server's last once-a-minute check. Not saved. */
   live?: { at: string | null; costUSD: number | null; advisorCalls: number }
   tokenUsage?: {
@@ -71,7 +74,11 @@ function AgentLaunchLine({ agent }: { agent: WorkflowAgent }) {
   const asOf = calls?.at ? new Date(calls.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : null
   return (
     <div style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--text-dim)', marginTop: 2 }}>
-      {agentLaunchLabel(agent)}
+      <span title={agent.advisorBlocked
+        ? `Its step group asks for advisor ${agent.advisorBlocked.advisor}, but ${agent.advisorBlocked.name} is set in ${agent.advisorBlocked.source}, and with it Claude Code runs without an advisor. Remove it there to get the advisor.`
+        : undefined}>
+        {agentLaunchLabel(agent)}
+      </span>
       {calls && (
         <span
           title={calls.live

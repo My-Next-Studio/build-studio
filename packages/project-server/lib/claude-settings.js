@@ -36,4 +36,40 @@ function ensureMcpAutoApprove(dir) {
   }
 }
 
-module.exports = { ensureMcpAutoApprove };
+// Environment variables with which Claude Code silently drops `--advisor`: no
+// warning, no tool, and the agent never learns why. Both checked by hand
+// (CLI 2.1.332, 2026-11-26). A value of "0" did not bring the advisor back
+// either, so any non-empty value counts.
+const ADVISOR_BLOCKING_ENV = ['DISABLE_TELEMETRY', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'];
+
+function settingsEnv(file) {
+  try {
+    const env = JSON.parse(fs.readFileSync(file, 'utf8')).env;
+    return env && typeof env === 'object' ? env : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * The variable that will make Claude Code drop the advisor for an agent
+ * started in `dir`, or null. Looks where an agent's environment comes from:
+ * this process (the tmux shell inherits it), the user's settings, and the
+ * project's shared and local settings. Returns `{ name, source }`.
+ */
+function advisorBlocker(dir, { env = process.env, home = require('os').homedir() } = {}) {
+  const sources = [
+    ['environment', env],
+    ['~/.claude/settings.json', settingsEnv(path.join(home, '.claude', 'settings.json'))],
+    ['.claude/settings.json', settingsEnv(path.join(dir, '.claude', 'settings.json'))],
+    ['.claude/settings.local.json', settingsEnv(path.join(dir, '.claude', 'settings.local.json'))],
+  ];
+  for (const [source, vars] of sources) {
+    for (const name of ADVISOR_BLOCKING_ENV) {
+      if (vars[name] != null && String(vars[name]) !== '') return { name, source };
+    }
+  }
+  return null;
+}
+
+module.exports = { ensureMcpAutoApprove, advisorBlocker, ADVISOR_BLOCKING_ENV };

@@ -226,9 +226,11 @@ function advisorFlag(cli, advisor) {
 
 /**
  * The prompt line an agent launched with an advisor gets. Claude Code's own
- * tool description says when to consult it, but a builder under a long,
- * prescriptive prompt went 58 minutes without a single call (phoclub,
- * 2026-11-26), so the prompt says it once. Empty without an advisor.
+ * tool description says when to consult it; the prompt says it once more so a
+ * long, prescriptive prompt doesn't crowd it out. Empty without an advisor.
+ * Callers must pass no advisor when claude-settings.js advisorBlocker() finds
+ * one: told of an advisor it didn't have, a builder ran Fable subagents as a
+ * stand-in (phoclub, 2026-11-26).
  */
 function advisorInstruction(cli, advisor) {
   if (!advisorFlag(cli, advisor)) return '';

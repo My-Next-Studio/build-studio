@@ -2450,7 +2450,14 @@ ${EFFICIENCY_INSTRUCTIONS}`,
         : buildCliFlags(agentCli, modelShortName, effortLevel);
       const modelId = flags.model ? (MODEL_IDS[flags.model] || flags.model) : null;
       // The group's advisor (Claude Code only; lib/cli.js advisorFlag).
-      const advisorArg = launch.advisorFlag || '';
+      // A project whose settings disable telemetry gets no advisor from Claude
+      // Code, silently. Launching without one keeps the prompt from promising
+      // a tool that isn't there: a builder told it has an advisor and finding
+      // none started full Fable subagents to play the part (phoclub PHO-099).
+      const advisorBlocked = launch.advisorFlag
+        ? require('../claude-settings').advisorBlocker(agentCwd)
+        : null;
+      const advisorArg = advisorBlocked ? '' : (launch.advisorFlag || '');
       // Permission mapping per CLI. Claude gets --permission-mode (default
       // resolves to 'auto': no routine prompts, classifier-reviewed). Codex has
       // no classifier equivalent — never-prompt intents keep its bypass flag.
@@ -2727,6 +2734,10 @@ ${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}codex exec resume${da
       // picked in the UI, rather than leaving it to be read as a bug.
       agent.modelSource = launch.fallback ? 'fallback' : modelSource;
       agent.advisor = advisorArg ? launch.advisor : null;
+      // The advisor the group asked for and why this agent runs without it.
+      agent.advisorBlocked = advisorBlocked
+        ? { advisor: launch.advisor, name: advisorBlocked.name, source: advisorBlocked.source }
+        : null;
       // What the hub's "which agent is running" line shows. `model` stays
       // 'codex' for a Codex agent (other code keys on it), so the slug it was
       // actually launched with is kept apart.
