@@ -63,6 +63,11 @@ that move underneath you without your having edited anything.
   at 1.8–2.9× the real output tokens and 1.6–2.3× the cache reads. Each
   response now counts once. Costs recorded before this update keep their old,
   inflated values; compare runs from before and after with that in mind.
+- **Model ids are checked before they reach an agent's command line.** A model
+  in the Agents tab, the project config or the cost cap's fallback agent must
+  be a plain model id (letters, digits, `. _ : - /` and a `[1m]` suffix);
+  anything else is dropped at launch, and `PUT /api/config/cli` refuses it.
+  Ids were put on the command line unquoted and only checked for being text.
 - **Prices:** Claude Fable 5.2 ($8/$40) and Claude Haiku 5.5 ($0.10/$0.50) are
   priced; Claude Sonnet 5.5 cache reads are $0.10 per million (were $0.20).
 

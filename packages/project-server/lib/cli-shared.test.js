@@ -393,3 +393,15 @@ test('fallback agent: a capped run launches every step on it, with no advisor', 
     assert.equal(s.advisorFlag, '');
   }
 });
+
+test('model ids: only plain id tokens reach the command line, from any source', () => {
+  const { isValidModelToken } = require('@build-studio/shared/cli');
+  for (const ok of ['claude-sonnet-5-5[1m]', 'claude-opus-5-5', 'gpt-6.2-sol', 'openrouter/x-ai/grok-4.6', 'sonnet5[1m]']) assert.ok(isValidModelToken(ok), ok);
+  for (const bad of ['opus; rm -rf ~', 'gpt $(id)', 'a`b`', 'x y', '-rf', '']) assert.equal(isValidModelToken(bad), false, bad);
+  assert.equal(buildCliFlags('claude', 'opus; touch /tmp/x', 'high').modelFlag, '');
+  // The cost-cap fallback agent goes through the same check.
+  const s = resolveStepLaunchSettings('task_execution', { fallbackLaunch: { cli: 'claude', model: 'm$(id)', effort: 'medium' } }, {}, normalizeStepGroups(undefined));
+  assert.equal(s.modelFlag, '');
+  assert.match(validateCliPatch({ default_model: 'x; y' }).error, /model id/);
+  assert.match(validateCliPatch({ groups: { build: { model: 'a|b' } } }).error, /model id/);
+});

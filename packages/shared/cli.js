@@ -170,6 +170,16 @@ function isModelCompatibleWithCli(cli, model) {
 }
 
 
+// Model ids go onto a shell command line unquoted (`--model <x>`), so only id
+// characters are accepted: letters, digits and . _ : - plus the `/` of a
+// provider-scoped OpenCode id and the `[1m]` long-context suffix. That covers
+// every real id (claude-sonnet-5-5[1m], gpt-6.2-sol, openrouter/x-ai/grok-4.6)
+// and nothing a shell would act on.
+const MODEL_TOKEN_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}(\[1m\])?$/;
+function isValidModelToken(v) {
+  return typeof v === 'string' && MODEL_TOKEN_RE.test(v);
+}
+
 // Effort tokens go straight onto a shell command line (`opencode run --variant
 // <x>`) — accept only plain word characters (low, high, max, minimal, xhigh…).
 const EFFORT_TOKEN_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,31}$/;
@@ -283,8 +293,8 @@ function validateCliPatch(body) {
     patch.use_global = b.use_global;
   }
   if (b.default_model !== undefined) {
-    if (b.default_model !== null && typeof b.default_model !== 'string') {
-      return { error: 'default_model must be a string (provider/model) or null' };
+    if (b.default_model !== null && !isValidModelToken(b.default_model)) {
+      return { error: 'default_model must be a model id (e.g. claude-sonnet-5-5, provider/model) or null' };
     }
     patch.default_model = b.default_model || null;
   }
@@ -309,8 +319,8 @@ function validateCliPatch(body) {
       if (slot.cli !== undefined && slot.cli !== null && !VALID_CLIS.includes(slot.cli)) {
         return { error: `groups.${key}.cli must be one of ${VALID_CLIS.join(', ')} or null` };
       }
-      if (slot.model !== undefined && slot.model !== null && typeof slot.model !== 'string') {
-        return { error: `groups.${key}.model must be a string (provider/model) or null` };
+      if (slot.model !== undefined && slot.model !== null && !isValidModelToken(slot.model)) {
+        return { error: `groups.${key}.model must be a model id (e.g. claude-sonnet-5-5, provider/model) or null` };
       }
       if (slot.effort !== undefined && slot.effort !== null && !isValidEffortToken(slot.effort)) {
         return { error: `groups.${key}.effort must be an effort token (e.g. low, high, max) or null` };
@@ -535,7 +545,9 @@ function sessionResumeFlag(cli, sessionId) {
  * isn't a plain token, is dropped rather than pasted onto a shell command.
  */
 function buildCliFlags(cli, model, effort) {
-  const m = isModelCompatibleWithCli(cli, model) && model ? model : null;
+  // An id that is not a plain model token is dropped like an incompatible one:
+  // it would otherwise reach the agent's command line as written.
+  const m = isModelCompatibleWithCli(cli, model) && isValidModelToken(model) ? model : null;
   const e = isValidEffortToken(effort) ? effort : null;
   let modelFlag = '';
   let effortFlag = '';
@@ -648,4 +660,5 @@ module.exports = {
   validateCliPatch,
   isValidAdvisorToken,
   advisorFlag,
+  isValidModelToken,
 };
