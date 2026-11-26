@@ -225,6 +225,17 @@ function advisorFlag(cli, advisor) {
 }
 
 /**
+ * The prompt line an agent launched with an advisor gets. Claude Code's own
+ * tool description says when to consult it, but a builder under a long,
+ * prescriptive prompt went 58 minutes without a single call (phoclub,
+ * 2026-11-26), so the prompt says it once. Empty without an advisor.
+ */
+function advisorInstruction(cli, advisor) {
+  if (!advisorFlag(cli, advisor)) return '';
+  return `\n\nADVISOR: You have an advisor (${advisor}). Consult it before you settle on an approach and before you report done.\n`;
+}
+
+/**
  * Rewrite the pre-groups role slots onto step groups.
  *
  * Configuration moved from per-ROLE (Default / Developer / Reviewer) to per
@@ -660,5 +671,6 @@ module.exports = {
   validateCliPatch,
   isValidAdvisorToken,
   advisorFlag,
+  advisorInstruction,
   isValidModelToken,
 };

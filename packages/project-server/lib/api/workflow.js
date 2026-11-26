@@ -253,6 +253,7 @@ const {
   resolveStepLaunchSettings,
   resolveAutoReviewerCli,
   buildCliFlags,
+  advisorInstruction,
   resolveStepModelForCli,
   resolveStepEffortForCli,
   MODEL_IDS,
@@ -2472,7 +2473,9 @@ ${EFFICIENCY_INSTRUCTIONS}`,
       // dev agents, qa_validation, and code reviewers verifying a fix report's
       // test claims all build. Planners never do.
       const iosDD = isPlanner ? '' : iosDerivedDataGuidance(config, wf);
-      const extraInstructions = `${hasEfficiency ? '' : EFFICIENCY_INSTRUCTIONS}${(hasFeedback || isPlanner) ? '' : STRUCTURED_FEEDBACK_INSTRUCTIONS}${agent.instruction.includes('REUSE THIS RUN') ? '' : iosDD}`;
+      // An agent launched with an advisor is told so once (shared/cli.js).
+      const advisorNote = advisorInstruction(agentCli, advisorArg ? launch.advisor : null);
+      const extraInstructions = `${hasEfficiency ? '' : EFFICIENCY_INSTRUCTIONS}${(hasFeedback || isPlanner) ? '' : STRUCTURED_FEEDBACK_INSTRUCTIONS}${agent.instruction.includes('REUSE THIS RUN') ? '' : iosDD}${advisorNote}`;
       // Replace the {{CONTEXT_BUDGET}} / {{SOFT_THRESHOLD}} placeholders with
       // values resolved from the actual model assigned to this agent — keeps
       // the prompts accurate when a project bumps to opus[1m] / sonnet[1m] or
@@ -2724,6 +2727,11 @@ ${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}codex exec resume${da
       // picked in the UI, rather than leaving it to be read as a bug.
       agent.modelSource = launch.fallback ? 'fallback' : modelSource;
       agent.advisor = advisorArg ? launch.advisor : null;
+      // What the hub's "which agent is running" line shows. `model` stays
+      // 'codex' for a Codex agent (other code keys on it), so the slug it was
+      // actually launched with is kept apart.
+      agent.effort = flags.effort || null;
+      agent.cliModel = agentCli === 'codex' ? (flags.model || null) : null;
       agent.startedAt = new Date().toISOString();
       agent.agentCwd = agentCwd;
       agent.injectedLearnings = learningsResult.injected;
@@ -3563,6 +3571,7 @@ ${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}codex exec resume${da
   // --- Routes ---
   router.get('/workflow', (req, res) => {
     const wf = state.loadWorkflow();
+    attachLiveUsage(wf);
     // Enrich running task agents with log error flags (in-memory only — not persisted)
     if (wf?.currentStep === 'task_execution' && wf.taskExecution) {
       for (const ts of Object.values(wf.taskExecution.taskStates)) {
@@ -6033,7 +6042,7 @@ Fix only the issues raised. Commit your changes.`,
   // records, so one runaway agent cannot run far past the cap before it ends.
   const budgetCfg = () => runBudget.budgetConfig(config);
   const agentLiveKey = (a) => `${a.window || a.role}|${a.startedAt || ''}`;
-  let lastLiveUsage = { wfId: null, byAgent: new Map() };
+  let lastLiveUsage = { wfId: null, at: null, byAgent: new Map() };
 
   /** Usage so far of a running agent, or null when it cannot be read. */
   function liveUsage(wf, a) {
@@ -6067,19 +6076,39 @@ Fix only the issues raised. Commit your changes.`,
     };
   }
 
+  // The live read also feeds the hub's running-agent line (advisor calls so
+  // far), so it runs whether or not a cap is set; only the stop needs one.
   function budgetTick() {
     const wf = state.loadWorkflow();
     if (!wf || wf.currentStep === 'completed' || wf.budgetStop) return;
-    const cfg = budgetCfg();
-    if (!(cfg.max_usd > 0)) return;
     const byAgent = new Map();
     const cost = runBudget.runCost(wf, (a) => {
       const u = liveUsage(wf, a);
       if (u) byAgent.set(agentLiveKey(a), u);
       return u;
     });
-    lastLiveUsage = { wfId: wf.id, byAgent };
-    if (runBudget.shouldStop(wf, cost.costUSD, cfg)) stopForBudget(wf, cost);
+    lastLiveUsage = { wfId: wf.id, at: new Date().toISOString(), byAgent };
+    const cfg = budgetCfg();
+    if (cfg.max_usd > 0 && runBudget.shouldStop(wf, cost.costUSD, cfg)) stopForBudget(wf, cost);
+  }
+
+  /**
+   * Running agents' usage as of the last budget check, for the hub: cost so far
+   * and advisor calls so far. In the response only, never saved: the finished
+   * agent's tokenUsage is the record.
+   */
+  function attachLiveUsage(wf) {
+    if (!wf || lastLiveUsage.wfId !== wf.id) return;
+    for (const a of agentRecovery.allAgentsOf(wf)) {
+      if (!a || a.status !== 'running') continue;
+      const u = lastLiveUsage.byAgent.get(agentLiveKey(a));
+      if (!u) continue;
+      a.live = {
+        at: lastLiveUsage.at,
+        costUSD: u.costUSD != null ? u.costUSD : null,
+        advisorCalls: (u.advisor && u.advisor.calls) || 0,
+      };
+    }
   }
 
   // Stop everything the run is doing: running agents are closed (keeping the

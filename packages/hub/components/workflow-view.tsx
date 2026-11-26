@@ -15,6 +15,7 @@ import { OwnerInterviewCard, type InterviewSession } from './owner-interview-car
 import { OpenFindings, type FixPlanTask } from './open-findings'
 import { CompactUsageMeter } from './usage-panel'
 import { providersFromCliConfig, type UsageProvider } from '@/lib/cli-providers'
+import { agentLaunchLabel, advisorCallsOf } from '@/lib/agent-label'
 
 type AgentCli = 'claude' | 'codex' | 'opencode'
 
@@ -36,6 +37,14 @@ interface WorkflowAgent {
   /** OpenCode only (FU-1): the ACTUAL serving model resolved from the session export
    *  (e.g. the routed model behind openrouter/auto); absent → badge shows the configured string. */
   actualModel?: string
+  /** Effort the agent was launched with (server-set; absent on older runs). */
+  effort?: string | null
+  /** Codex only: the model slug it was launched with (`model` reads 'codex'). */
+  cliModel?: string | null
+  /** The Claude Code advisor it was launched with, e.g. 'fable'. */
+  advisor?: string | null
+  /** A running agent's usage as of the server's last once-a-minute check. Not saved. */
+  live?: { at: string | null; costUSD: number | null; advisorCalls: number }
   tokenUsage?: {
     inputTokens: number; outputTokens: number; cacheCreate: number; cacheRead: number; costUSD: number
     /** Claude Code advisor consultations in this session (lib/claude-usage.js). */
@@ -51,6 +60,29 @@ interface WorkflowAgent {
 /** The agent is holding at a question for the owner — not working, not failed. */
 function isAwaitingAnswer(agent: WorkflowAgent | null | undefined): boolean {
   return !!agent && !agent.feedback && agent.status !== 'done' && agent.stalled?.reason === 'awaiting_decision'
+}
+
+/**
+ * What an agent runs on, e.g. "Claude · Sonnet 5.5 1M · high · advisor Fable",
+ * and its advisor calls: so far while it runs, final once it is done.
+ */
+function AgentLaunchLine({ agent }: { agent: WorkflowAgent }) {
+  const calls = advisorCallsOf(agent)
+  const asOf = calls?.at ? new Date(calls.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : null
+  return (
+    <div style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--text-dim)', marginTop: 2 }}>
+      {agentLaunchLabel(agent)}
+      {calls && (
+        <span
+          title={calls.live
+            ? `Advisor calls so far${asOf ? `, as of ${asOf}` : ''}. Read from the agent's transcript once a minute.`
+            : 'Advisor calls in this session, from its transcript.'}
+          style={{ color: calls.calls > 0 ? 'var(--accent)' : 'var(--text-dim)' }}>
+          {` · ${calls.calls} advisor call${calls.calls === 1 ? '' : 's'}${calls.live ? ' so far' : ''}`}
+        </span>
+      )}
+    </div>
+  )
 }
 
 /** Server-derived halt reason — project-server/lib/needs-attention.js.
@@ -2441,6 +2473,7 @@ function MonolithicProgress({ wf, signals, onViewLog }: { wf: Workflow; signals:
   const startedAt = ts?.startedAt || null
   const isRunning = ts?.status === 'running'
   const agentWindow = (ts?.agents || []).find((a: WorkflowAgent) => a.window)?.window
+  const agent = (ts?.agents || []).find((a: WorkflowAgent) => a.status === 'running') || (ts?.agents || [])[0] || null
   const tokenSum = ts?.tokenUsage
     ? ts.tokenUsage.inputTokens + ts.tokenUsage.outputTokens + (ts.tokenUsage.cacheRead || 0)
     : 0
@@ -2456,10 +2489,13 @@ function MonolithicProgress({ wf, signals, onViewLog }: { wf: Workflow; signals:
   return (
     <div style={{ marginBottom: 20 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10, gap: 12 }}>
-        <span style={{ fontSize: 13, fontWeight: 600 }}>
-          {isRunning ? 'Monolithic agent running' : ts?.status === 'done' ? 'Monolithic agent complete' : 'Monolithic task_execution'}
-          {elapsedStr ? ` · ${elapsedStr}` : ''}
-        </span>
+        <div>
+          <span style={{ fontSize: 13, fontWeight: 600 }}>
+            {isRunning ? 'Monolithic agent running' : ts?.status === 'done' ? 'Monolithic agent complete' : 'Monolithic task_execution'}
+            {elapsedStr ? ` · ${elapsedStr}` : ''}
+          </span>
+          {agent && <AgentLaunchLine agent={agent} />}
+        </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           {tokenSum > 0 && (
             <span style={{ fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--text-dim)' }}>
@@ -2574,6 +2610,7 @@ function TaskBoard({ wf, onSkipBlocked, onViewLog }: { wf: Workflow; onSkipBlock
                 {/* Name + details */}
                 <div>
                   <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 2 }}>{task.name}</div>
+                  {runningAgent && <AgentLaunchLine agent={runningAgent} />}
                   {!isDone && !isRunning && (
                     <div style={{ fontSize: 11, color: 'var(--text-dim)', lineHeight: 1.4, display: '-webkit-box', WebkitLineClamp: 1, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
                       {task.description}
@@ -3752,6 +3789,7 @@ function AgentFeedbackCard({ agent, taskLabel, onViewLog, onMarkDone, onRelaunch
           return (
             <span
               title={[
+                agentLaunchLabel(agent),
                 isOpencode && agent.actualModel ? `actual: ${agent.actualModel} · configured: ${agent.model}` : `model: ${agent.model || 'default'}`,
                 // Which layer chose it. Without this a preset or project step
                 // model reads as the Agents-tab picker being broken.
@@ -3799,18 +3837,27 @@ function AgentFeedbackCard({ agent, taskLabel, onViewLog, onMarkDone, onRelaunch
             </span>
           )
         })()}
-        {/* Advisor consultations (Claude Code --advisor), counted from the transcript */}
-        {agent.tokenUsage?.advisor && agent.tokenUsage.advisor.calls > 0 && (
-          <span
-            title={`Advisor${agent.tokenUsage.advisor.model ? ` (${agent.tokenUsage.advisor.model})` : ''}: ${agent.tokenUsage.advisor.calls} consultation(s), API-equiv ${agent.tokenUsage.advisor.costUSD != null ? `$${agent.tokenUsage.advisor.costUSD.toFixed(3)}` : 'not priced'} (included in the agent's cost)`}
-            style={{
-              fontFamily: 'var(--mono)', fontSize: 9, fontWeight: 600, color: 'var(--accent)',
-              background: 'var(--surface3)', padding: '2px 6px', borderRadius: 4, flexShrink: 0, letterSpacing: '0.04em',
-            }}
-          >
-            advisor ×{agent.tokenUsage.advisor.calls}
-          </span>
-        )}
+        {/* Advisor consultations (Claude Code --advisor), counted from the transcript:
+            so far while the agent runs (once a minute), final once it is done. */}
+        {(() => {
+          const calls = advisorCallsOf(agent)
+          if (!calls || (calls.calls === 0 && !calls.live)) return null
+          const fin = agent.tokenUsage?.advisor
+          const title = calls.live
+            ? `Advisor${agent.advisor ? ` (${agent.advisor})` : ''}: ${calls.calls} call(s) so far, read from the transcript once a minute`
+            : `Advisor${fin?.model ? ` (${fin.model})` : ''}: ${calls.calls} consultation(s), API-equiv ${fin?.costUSD != null ? `$${fin.costUSD.toFixed(3)}` : 'not priced'} (included in the agent's cost)`
+          return (
+            <span
+              title={title}
+              style={{
+                fontFamily: 'var(--mono)', fontSize: 9, fontWeight: 600, color: calls.calls > 0 ? 'var(--accent)' : 'var(--text-dim)',
+                background: 'var(--surface3)', padding: '2px 6px', borderRadius: 4, flexShrink: 0, letterSpacing: '0.04em',
+              }}
+            >
+              advisor ×{calls.calls}
+            </span>
+          )
+        })()}
 
         {/* Task label */}
         {taskLabel && (

@@ -51,12 +51,25 @@ that move underneath you without your having edited anything.
     max_usd: 100          # 0 turns the cap off
     fallback: { cli: claude, model: claude-opus-5-5, effort: medium }
   ```
+- **Which agent is running, on the Workflow tab.** The "Monolithic agent
+  running" header and each running task row now say what the agent runs on,
+  e.g. `Claude · Sonnet 5.5 1M · high · advisor Fable` or
+  `Codex · gpt-6.2-sol · medium`. With an advisor, the line counts its calls
+  as they happen ("2 advisor calls so far"), read from the agent's transcript
+  once a minute, so it can lag by up to a minute. The card's `advisor ×N`
+  badge counts live the same way. Runs started before this update show the
+  CLI and model only, since effort and the Codex model were not recorded.
 - **Usage credits in Account usage.** The Claude card shows whether usage
   credits are on (and why not, e.g. "out of credits"), what has been used
   against the cap, and the balance when the account reports one.
 
 ### Changed
 
+- **Agents with an advisor are told when to use it.** Their prompt gains one
+  line: consult the advisor before settling on an approach and before
+  reporting done. Claude Code's own tool description says this too, but under
+  Build Studio's long prompts a builder went a whole run without a single
+  call. Agents without an advisor are unaffected.
 - **Claude agent costs are about half what they showed.** Claude Code writes a
   response's usage on every content-block record of the transcript, and Build
   Studio summed every record, so a response counted once per block: measured

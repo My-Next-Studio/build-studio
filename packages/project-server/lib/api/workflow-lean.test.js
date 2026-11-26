@@ -498,6 +498,59 @@ test('cost cap: past the cap the run stops, pauses auto-advance and refuses laun
   } finally { await srv.close(); repo.clean(); }
 });
 
+// The hub's running-agent line: advisor calls so far, from the budget check's
+// live read of the agent's transcript. Shown in GET /workflow, never saved.
+test('a running agent shows its advisor calls so far, as of the last budget check', async () => {
+  const repo = makeFixtureRepo();
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-home-'));
+  const oldHome = process.env.HOME;
+  process.env.HOME = home;
+  const srv = await mountRouter(repo.root);
+  try {
+    await srv.post('/api/workflow/start', { type: 'execution', input: 'LS-002', preset: 'full' });
+    const sid = '11111111-2222-3333-4444-555555555555';
+    const now = Date.now();
+    const dir = path.join(home, '.claude', 'projects', repo.root.replace(/[/.]/g, '-'));
+    fs.mkdirSync(dir, { recursive: true });
+    const record = {
+      type: 'assistant',
+      timestamp: new Date(now - 30_000).toISOString(),
+      message: {
+        id: 'msg_1', model: 'claude-sonnet-5-5',
+        content: [{ type: 'server_tool_use', id: 'srvtoolu_1', name: 'advisor', input: {} }],
+        usage: {
+          input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0,
+          iterations: [{ type: 'advisor_message', model: 'claude-fable-5-2', input_tokens: 100, output_tokens: 50 }],
+        },
+      },
+    };
+    fs.writeFileSync(path.join(dir, `${sid}.jsonl`), JSON.stringify(record) + '\n');
+    const wf = srv.state.loadWorkflow();
+    wf.currentStep = 'task_execution';
+    wf.steps.task_execution = { status: 'running', agents: [{
+      role: 'Fullstack Dev', window: 'build', status: 'running', cli: 'claude', model: 'claude-sonnet-5-5',
+      effort: 'high', advisor: 'fable', cliSessionId: sid, agentCwd: repo.root,
+      startedAt: new Date(now - 60_000).toISOString(),
+    }] };
+    srv.state.saveWorkflow(wf);
+
+    const before = await srv.get('/api/workflow');
+    assert.equal(before.body.workflow.steps.task_execution.agents[0].live, undefined);
+
+    srv.router.budgetTick();
+    const view = await srv.get('/api/workflow');
+    const live = view.body.workflow.steps.task_execution.agents[0].live;
+    assert.equal(live.advisorCalls, 1);
+    assert.ok(live.costUSD > 0);
+    assert.ok(live.at);
+    assert.equal(srv.state.loadWorkflow().steps.task_execution.agents[0].live, undefined);
+  } finally {
+    process.env.HOME = oldHome;
+    await srv.close(); repo.clean();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test('cost cap: continue raises the cap; fallback also moves later launches to the fallback agent', async () => {
   const repo = makeFixtureRepo();
   const srv = await mountRouter(repo.root);

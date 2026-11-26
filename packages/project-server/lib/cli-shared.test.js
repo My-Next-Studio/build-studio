@@ -372,6 +372,14 @@ test('advisor: only plain alias or id tokens reach the command line', () => {
   assert.equal(advisorFlag('claude', 'opus $(id)'), '');
 });
 
+test('advisor: an agent with an advisor is told when to consult it; others are told nothing', () => {
+  const { advisorInstruction } = require('@build-studio/shared/cli');
+  assert.match(advisorInstruction('claude', 'fable'), /advisor \(fable\)\. Consult it before you settle on an approach and before you report done/);
+  assert.equal(advisorInstruction('claude', null), '');
+  assert.equal(advisorInstruction('codex', 'fable'), '');
+  assert.equal(advisorInstruction('claude', 'opus $(id)'), '');
+});
+
 test('advisor: the Agents-tab patch keeps a valid advisor and refuses a bad one', () => {
   const ok = validateCliPatch({ groups: { build: { cli: 'claude', model: 'claude-sonnet-5-5', advisor: 'fable' } } });
   assert.equal(ok.patch.groups.build.advisor, 'fable');
