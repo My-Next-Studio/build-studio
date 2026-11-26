@@ -21,6 +21,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { sumTranscript } = require('./claude-usage');
 
 /** At most this many subagents are listed per agent; the totals count all. */
 const MAX_LISTED = 50;
@@ -34,34 +35,24 @@ const WINDOW_SLACK_MS = 5000;
 function readSubagentTranscript(file, startMs, endMs) {
   let raw;
   try { raw = fs.readFileSync(file, 'utf8'); } catch (_) { return null; }
-  const t = { inputTokens: 0, outputTokens: 0, cacheRead: 0, cacheCreate: 0 };
-  let model = null;
   let first = null;
   let last = null;
-  let found = false;
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue;
     let rec;
     try { rec = JSON.parse(line); } catch (_) { continue; }
     const ts = rec.timestamp ? Date.parse(rec.timestamp) : NaN;
-    if (Number.isFinite(ts) && (ts < startMs - WINDOW_SLACK_MS || ts > endMs + WINDOW_SLACK_MS)) continue;
-    if (Number.isFinite(ts)) {
-      if (first === null || ts < first) first = ts;
-      if (last === null || ts > last) last = ts;
-    }
-    const usage = rec.message && rec.message.usage;
-    if (!usage) continue;
-    if (rec.message.model) model = rec.message.model;
-    t.inputTokens += usage.input_tokens || 0;
-    t.outputTokens += usage.output_tokens || 0;
-    t.cacheCreate += usage.cache_creation_input_tokens || 0;
-    t.cacheRead += usage.cache_read_input_tokens || 0;
-    found = true;
+    if (!Number.isFinite(ts) || ts < startMs - WINDOW_SLACK_MS || ts > endMs + WINDOW_SLACK_MS) continue;
+    if (first === null || ts < first) first = ts;
+    if (last === null || ts > last) last = ts;
   }
-  if (!found) return null;
+  // Each response once: Claude Code repeats a response's usage on every
+  // content-block record (lib/claude-usage.js).
+  const sum = sumTranscript(raw, { startMs, endMs, slackMs: WINDOW_SLACK_MS });
+  if (!sum.found) return null;
   return {
-    ...t,
-    model,
+    ...sum.tokens,
+    model: sum.model,
     startedAt: first !== null ? new Date(first).toISOString() : null,
     completedAt: last !== null ? new Date(last).toISOString() : null,
   };

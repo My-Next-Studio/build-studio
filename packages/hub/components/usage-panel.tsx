@@ -12,6 +12,37 @@ interface ClaudeData {
   fiveHour?: WindowUsage
   sevenDay?: WindowUsage
   extraUsage?: { is_enabled?: boolean; monthly_limit?: number; used_credits?: number; currency?: string } | null
+  /** Usage credits (shared/usage-collectors.js usageCredits); a Fable advisor bills here. */
+  credits?: {
+    enabled: boolean; disabledReason: string | null
+    used: number | null; limit: number | null; balance: number | null
+    currency: string | null; percent: number | null
+  } | null
+}
+
+/** Money in the account's own currency, e.g. "€12.50" or "12.50 SEK". */
+function fmtMoney(v: number | null, currency: string | null): string {
+  if (v === null || !Number.isFinite(v)) return '—'
+  const sym = currency === 'EUR' ? '€' : currency === 'USD' ? '$' : currency === 'GBP' ? '£' : null
+  return sym ? `${sym}${v.toFixed(2)}` : `${v.toFixed(2)}${currency ? ` ${currency}` : ''}`
+}
+
+/** "out_of_credits" → "out of credits" */
+const humanReason = (r: string | null) => (r ? r.replace(/_/g, ' ') : null)
+
+function CreditsRow({ c }: { c: NonNullable<ClaudeData['credits']> }) {
+  const mono = 'var(--mono)'
+  const status = c.enabled ? 'on' : `off${c.disabledReason ? ` — ${humanReason(c.disabledReason)}` : ''}`
+  return (
+    <div style={{ fontFamily: mono, fontSize: 9, color: c.enabled ? 'var(--muted)' : 'var(--orange)', marginTop: 10, lineHeight: 1.6 }}
+      title="Usage credits pay for use beyond your plan's limits, and for a Fable advisor. Buy or manage them in claude.ai settings.">
+      <div>usage credits: {status}</div>
+      <div style={{ color: 'var(--muted)' }}>
+        used {fmtMoney(c.used, c.currency)}{c.limit !== null ? ` of ${fmtMoney(c.limit, c.currency)} cap` : ''}
+        {c.balance !== null ? ` · balance ${fmtMoney(c.balance, c.currency)}` : ''}
+      </div>
+    </div>
+  )
 }
 interface OpenRouterData {
   usageDaily: number | null; usageWeekly: number | null; usageMonthly: number | null; usageTotal: number | null
@@ -183,7 +214,8 @@ export function UsagePanel({ providers, title = 'Account usage' }: {
                 <>
                   <WindowRow label="5-hour window" w={usage.claude.data.fiveHour} nowMs={nowMs} />
                   <WindowRow label="Weekly window" w={usage.claude.data.sevenDay} nowMs={nowMs} />
-                  {usage.claude.data.extraUsage?.is_enabled === true && (
+                  {usage.claude.data.credits && <CreditsRow c={usage.claude.data.credits} />}
+                  {!usage.claude.data.credits && usage.claude.data.extraUsage?.is_enabled === true && (
                     <div style={{ fontFamily: mono, fontSize: 9, color: 'var(--muted)', marginTop: 10 }}>
                       extra usage: {fmtUsd(usage.claude.data.extraUsage.used_credits ?? null)}
                       {usage.claude.data.extraUsage.monthly_limit ? ` / ${fmtUsd(usage.claude.data.extraUsage.monthly_limit)}` : ''}

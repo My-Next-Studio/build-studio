@@ -36,7 +36,11 @@ interface WorkflowAgent {
   /** OpenCode only (FU-1): the ACTUAL serving model resolved from the session export
    *  (e.g. the routed model behind openrouter/auto); absent → badge shows the configured string. */
   actualModel?: string
-  tokenUsage?: { inputTokens: number; outputTokens: number; cacheCreate: number; cacheRead: number; costUSD: number }
+  tokenUsage?: {
+    inputTokens: number; outputTokens: number; cacheCreate: number; cacheRead: number; costUSD: number
+    /** Claude Code advisor consultations in this session (lib/claude-usage.js). */
+    advisor?: { calls: number; model: string | null; costUSD: number | null }
+  }
   /** ISO time the agent launched (server-set). */
   startedAt?: string
   /** Alive but not progressing — project-server/lib/agent-stalled.js. On
@@ -61,6 +65,77 @@ interface NeedsAttention {
   title: string
   detail: string
   action: string
+}
+
+/** The run's cost against its cap (project-server lib/run-budget.js budgetView). */
+interface RunBudget {
+  costUSD: number
+  advisorCostUSD: number
+  advisorCalls: number
+  unpriced: number
+  maxUSD: number
+  configMaxUSD: number
+  fallback: { cli: string; model: string; effort: string }
+  stop: { at: string; costUSD: number; maxUSD: number; step: string; stoppedAgents: number } | null
+  fallbackActive: boolean
+  events: { at: string; action: string; costUSD: number; capWas: number; capNow: number }[]
+}
+
+/**
+ * The run's cost line, and the stop when it reaches its cap. At the stop the
+ * owner continues on the same agents (the cap rises by another step) or on the
+ * fallback agent. Figures are API-equivalent estimates (tokens × API prices).
+ */
+function RunBudgetBar({ budget, advancing, onAdvance }: {
+  budget: RunBudget
+  advancing: boolean
+  onAdvance: (action?: string, extra?: Record<string, unknown>) => void
+}) {
+  const mono = 'var(--mono)'
+  const usd = (v: number) => `$${v.toFixed(2)}`
+  const off = !(budget.maxUSD > 0)
+  const advisor = budget.advisorCalls > 0 ? ` · advisor ${budget.advisorCalls} call${budget.advisorCalls === 1 ? '' : 's'}, ${usd(budget.advisorCostUSD)}` : ''
+  const fb = budget.fallback
+  const fbLabel = `${fb.model}${fb.effort ? ` · ${fb.effort}` : ''}${fb.cli !== 'claude' ? ` (${fb.cli})` : ''}`
+  const line = (
+    <span title="API-equivalent estimate: tokens × API prices, for every agent this run launched. On a subscription it is not money spent, except what bills to usage credits (a Fable advisor).">
+      run cost {usd(budget.costUSD)}{off ? '' : ` of ${usd(budget.maxUSD)} cap`}{advisor}
+      {budget.unpriced > 0 ? ` · ${budget.unpriced} agent(s) not priced` : ''}
+      {budget.fallbackActive ? ` · on fallback agent ${fbLabel}` : ''}
+    </span>
+  )
+  if (!budget.stop) {
+    return <div style={{ marginBottom: 8, fontFamily: mono, fontSize: 10, color: 'var(--muted)' }}>{line}</div>
+  }
+  return (
+    <div style={{
+      marginBottom: 12, padding: '10px 14px', borderRadius: 4,
+      background: 'color-mix(in srgb, var(--orange) 10%, transparent)',
+      border: '1px solid color-mix(in srgb, var(--orange) 50%, transparent)',
+      fontFamily: mono, fontSize: 12, color: 'var(--text)',
+    }}>
+      <div style={{ fontWeight: 700, marginBottom: 4 }}>
+        Stopped at the cost cap: {usd(budget.stop.costUSD)} of {usd(budget.stop.maxUSD)}
+      </div>
+      <div style={{ fontSize: 11, color: 'var(--text-dim)', marginBottom: 10, lineHeight: 1.5 }}>
+        {budget.stop.stoppedAgents > 0
+          ? `${budget.stop.stoppedAgents} running agent(s) in ${budget.stop.step.replace(/_/g, ' ')} were stopped, and auto-advance is paused. `
+          : 'Nothing new launches, and auto-advance is paused. '}
+        Continuing raises the cap by another {usd(budget.configMaxUSD)} and relaunches the step.
+        <div style={{ marginTop: 4 }}>{line}</div>
+      </div>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <button className="wf-btn primary" disabled={advancing} onClick={() => onAdvance('budget_continue')}
+          title="Keep the same agents, advisor included: for instance after topping up usage credits">
+          Continue with the same agents
+        </button>
+        <button className="wf-btn secondary" disabled={advancing} onClick={() => onAdvance('budget_fallback')}
+          title="Every later launch in this run uses the fallback agent from the project's run_budget config, with no advisor">
+          Continue on {fbLabel}
+        </button>
+      </div>
+    </div>
+  )
 }
 
 /** An agent whose final report is sitting in its CLI transcript, unreported. */
@@ -126,7 +201,11 @@ interface TaskState {
   status: 'pending' | 'running' | 'done' | 'error'
   startedAt: string | null
   completedAt: string | null
-  tokenUsage: { inputTokens: number; outputTokens: number; costUSD: number; cacheRead: number; cacheCreate: number } | null
+  tokenUsage: {
+    inputTokens: number; outputTokens: number; costUSD: number; cacheRead: number; cacheCreate: number
+    /** Claude Code advisor consultations in this session (lib/claude-usage.js). */
+    advisor?: { calls: number; model: string | null; costUSD: number | null }
+  } | null
   agentSummary: string | null
   agents: (WorkflowAgent & { taskIndex?: number })[]
 }
@@ -302,6 +381,9 @@ export function WorkflowView({ allowedTypes, onSwitchFunction, autoAdvance: auto
   const [interview, setInterview] = useState<{ live: boolean; agentRunning: boolean } | null>(null)
   const [recoverable, setRecoverable] = useState<RecoverableAgent[]>([])
   const [limitBlocked, setLimitBlocked] = useState<LimitBlockedAgent[]>([])
+  // The run's cost against its cap, and the stop when it is reached
+  // (project-server lib/run-budget.js).
+  const [budget, setBudget] = useState<RunBudget | null>(null)
   // project-state.md / ARCHITECTURE.md over their size limits (lib/doc-budget.js).
   const [docBudget, setDocBudget] = useState<{ file: string; bytes: number; limitBytes: number; holds: string }[]>([])
   const [recovering, setRecovering] = useState<string | null>(null)
@@ -425,6 +507,7 @@ export function WorkflowView({ allowedTypes, onSwitchFunction, autoAdvance: auto
     setNeedsAttention(data.needsAttention || null)
     setInterview(data.interview || null)
     setLimitBlocked(Array.isArray(data.limitBlocked) ? data.limitBlocked : [])
+    setBudget(data.budget || null)
     setDocBudget(Array.isArray(data.docBudget) ? data.docBudget : [])
     // An agent can finish its work and end its turn without ever POSTing its
     // report — the workflow then waits on output that already exists in the
@@ -1492,6 +1575,7 @@ export function WorkflowView({ allowedTypes, onSwitchFunction, autoAdvance: auto
             opposite. Before this existed the idle watchdog called it "Stalled —
             no log activity for 15 minutes", which sent you hunting for a dead
             process while the agents sat alive at their prompts. */}
+        {budget && <RunBudgetBar budget={budget} advancing={!!advancing} onAdvance={advanceWorkflow} />}
         {limitBlocked.length > 0 && (
           <div style={{
             marginBottom: 12, padding: '10px 14px', borderRadius: 4,
@@ -3715,6 +3799,18 @@ function AgentFeedbackCard({ agent, taskLabel, onViewLog, onMarkDone, onRelaunch
             </span>
           )
         })()}
+        {/* Advisor consultations (Claude Code --advisor), counted from the transcript */}
+        {agent.tokenUsage?.advisor && agent.tokenUsage.advisor.calls > 0 && (
+          <span
+            title={`Advisor${agent.tokenUsage.advisor.model ? ` (${agent.tokenUsage.advisor.model})` : ''}: ${agent.tokenUsage.advisor.calls} consultation(s), API-equiv ${agent.tokenUsage.advisor.costUSD != null ? `$${agent.tokenUsage.advisor.costUSD.toFixed(3)}` : 'not priced'} (included in the agent's cost)`}
+            style={{
+              fontFamily: 'var(--mono)', fontSize: 9, fontWeight: 600, color: 'var(--accent)',
+              background: 'var(--surface3)', padding: '2px 6px', borderRadius: 4, flexShrink: 0, letterSpacing: '0.04em',
+            }}
+          >
+            advisor ×{agent.tokenUsage.advisor.calls}
+          </span>
+        )}
 
         {/* Task label */}
         {taskLabel && (

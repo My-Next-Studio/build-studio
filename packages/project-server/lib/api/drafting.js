@@ -420,6 +420,7 @@ function createDraftingRouter(config, state, tmuxOps, {
         cli,
         modelFlag: launch.modelFlag,
         effortFlag: launch.effortFlag,
+        advisorFlag: launch.advisorFlag,
         dangerFlag,
         sessionFlag: resuming ? sessionResumeFlag(cli, cliSessionId) : sessionPinFlag(cli, cliSessionId),
         promptFile,

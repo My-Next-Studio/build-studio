@@ -151,7 +151,7 @@ function quoteFlagValues(flags) {
     .join(' ');
 }
 
-function buildDraftCommand({ cli, modelFlag = '', effortFlag = '', dangerFlag = '', sessionFlag = '', promptFile }) {
+function buildDraftCommand({ cli, modelFlag = '', effortFlag = '', advisorFlag = '', dangerFlag = '', sessionFlag = '', promptFile }) {
   if (!cli) throw new Error('buildDraftCommand: cli is required');
   if (!promptFile) throw new Error('buildDraftCommand: promptFile is required');
   if (cli === 'opencode') {
@@ -164,7 +164,8 @@ function buildDraftCommand({ cli, modelFlag = '', effortFlag = '', dangerFlag = 
   }
   // Session flag FIRST: for codex it is the `resume <id>` subcommand, which
   // must follow the binary directly.
-  const flags = `${quoteFlagValues(sessionFlag)}${quoteFlagValues(dangerFlag)}${quoteFlagValues(modelFlag)}${quoteFlagValues(effortFlag)}`;
+  // The advisor is a Claude Code flag only (lib/cli.js advisorFlag gives '' otherwise).
+  const flags = `${quoteFlagValues(sessionFlag)}${quoteFlagValues(dangerFlag)}${quoteFlagValues(modelFlag)}${quoteFlagValues(effortFlag)}${cli === 'claude' ? quoteFlagValues(advisorFlag) : ''}`;
   // claude and codex both take it as one argument via command substitution.
   return `${cli}${flags} "$(cat '${promptFile}')"`;
 }

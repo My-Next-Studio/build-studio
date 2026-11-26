@@ -42,6 +42,8 @@ const { suggestBuilderRole, parseBuilderRoleHint } = require('../builder-role-hi
 const { gitMergeNoFf, gitMergeSyncOrAbort, createMergeLock } = require('../git-merge');
 const mergeGateFix = require('../merge-gate-fix');
 const gateAck = require('../gate-ack');
+const claudeUsage = require('../claude-usage');
+const runBudget = require('../run-budget');
 const { syncAgentSkillLinks } = require('../agent-skill-links');
 const { extractFixPlan, checkFeedbackContract, rejectionOutcome, MAX_REJECTIONS } = require('../plan-contract');
 const { assertInside } = require('../path-guard');
@@ -1631,35 +1633,16 @@ function createWorkflowRouter(config, state, gitOps, tmuxOps, broadcast) {
       const start = new Date(startedAt).getTime();
       const end = new Date(completedAt).getTime();
 
-      let inputTokens = 0, outputTokens = 0, cacheCreate = 0, cacheRead = 0;
-      let found = false;
-
-      for (const file of fs.readdirSync(claudeDir)) {
-        if (!file.endsWith('.jsonl')) continue;
-        // This agent's transcript only. The file is named for the session id.
-        if (file !== `${sessionId}.jsonl`) continue;
-        const filePath = path.join(claudeDir, file);
-        const stat = fs.statSync(filePath);
-        // Skip files not touched during the agent's run window
-        if (stat.mtimeMs < start - 5000) continue;
-
-        const lines = fs.readFileSync(filePath, 'utf8').split('\n');
-        for (const line of lines) {
-          if (!line.trim()) continue;
-          try {
-            const record = JSON.parse(line);
-            const ts = record.timestamp ? new Date(record.timestamp).getTime() : 0;
-            if (ts < start - 5000 || ts > end + 5000) continue;
-            const usage = record.message?.usage;
-            if (!usage) continue;
-            inputTokens  += usage.input_tokens || 0;
-            outputTokens += usage.output_tokens || 0;
-            cacheCreate  += usage.cache_creation_input_tokens || 0;
-            cacheRead    += usage.cache_read_input_tokens || 0;
-            found = true;
-          } catch (_) {}
-        }
+      // This agent's transcript only: the file is named for the session id.
+      // Each response counts once, and the advisor's share apart
+      // (lib/claude-usage.js); a file untouched in the run window is skipped.
+      const filePath = path.join(claudeDir, `${sessionId}.jsonl`);
+      let sum = null;
+      if (fs.existsSync(filePath) && fs.statSync(filePath).mtimeMs >= start - 5000) {
+        sum = claudeUsage.sumTranscript(fs.readFileSync(filePath, 'utf8'), { startMs: start, endMs: end });
       }
+      const found = !!(sum && sum.found);
+      const { inputTokens, outputTokens, cacheCreate, cacheRead } = found ? sum.tokens : { inputTokens: 0, outputTokens: 0, cacheCreate: 0, cacheRead: 0 };
 
       // The session's subagents keep their own transcripts; without them an
       // agent that delegates looks cheaper than it was (subagent-usage.js).
@@ -1668,8 +1651,13 @@ function createWorkflowRouter(config, state, gitOps, tmuxOps, broadcast) {
 
       // null when the model is not in the rate table — the caller renders that
       // as "not priced" rather than summing it as zero.
-      const cost = found ? tokenPricing.costUSD(modelShortName, { inputTokens, outputTokens, cacheRead, cacheCreate }) : 0;
-      return withSubagents({ inputTokens, outputTokens, cacheCreate, cacheRead, costUSD: cost, model: modelShortName || null }, subs);
+      const executorCost = found ? tokenPricing.costUSD(modelShortName, { inputTokens, outputTokens, cacheRead, cacheCreate }) : 0;
+      // The advisor bills at its own model's rates, on top of the executor.
+      const advisor = found ? claudeUsage.advisorSummary(sum.advisor, (m, t) => tokenPricing.costUSD(m, t)) : null;
+      const cost = advisor && executorCost !== null
+        ? (advisor.costUSD === null ? null : Math.round((executorCost + advisor.costUSD) * 10000) / 10000)
+        : executorCost;
+      return withSubagents({ inputTokens, outputTokens, cacheCreate, cacheRead, costUSD: cost, model: modelShortName || null, ...(advisor ? { advisor } : {}) }, subs);
     } catch (_) {
       return null;
     }
@@ -2238,6 +2226,13 @@ ${EFFICIENCY_INSTRUCTIONS}`,
     // Needed before the CLI probe below, which now checks the one CLI this
     // step resolves to rather than one per agent role.
     const resolvedStep = stepKey || wf.currentStep;
+    // A run stopped at its cost cap launches nothing until the owner chooses
+    // to continue (lib/run-budget.js).
+    if (wf.budgetStop) {
+      const why = `The run reached its cost cap ($${wf.budgetStop.costUSD} of $${wf.budgetStop.maxUSD}): continue or switch to the fallback agent first`;
+      console.warn(`[budget] refused to launch ${agents.length} agent(s) for ${resolvedStep}: ${why}`);
+      return agents.map(a => ({ ...a, status: 'error', error: why }));
+    }
     // No model in this line on purpose: each agent resolves its own CLI, model
     // and effort in the loop below (a step's agents can differ), and each is
     // logged with its provenance there. A single step-level model here was an
@@ -2447,8 +2442,14 @@ ${EFFICIENCY_INSTRUCTIONS}`,
       // One builder for all three CLIs — drops a model that doesn't fit the CLI
       // and an effort that isn't a plain token, so a mistyped step_models entry
       // can never reach a shell command line.
-      const flags = buildCliFlags(agentCli, modelShortName, effortLevel);
+      // A run continued on the fallback agent after its cost cap uses exactly
+      // that agent: no per-run, per-step or preset model on top of it.
+      const flags = launch.fallback
+        ? buildCliFlags(agentCli, launch.model, launch.effort)
+        : buildCliFlags(agentCli, modelShortName, effortLevel);
       const modelId = flags.model ? (MODEL_IDS[flags.model] || flags.model) : null;
+      // The group's advisor (Claude Code only; lib/cli.js advisorFlag).
+      const advisorArg = launch.advisorFlag || '';
       // Permission mapping per CLI. Claude gets --permission-mode (default
       // resolves to 'auto': no routine prompts, classifier-reviewed). Codex has
       // no classifier equivalent — never-prompt intents keep its bypass flag.
@@ -2549,7 +2550,7 @@ ${EFFICIENCY_INSTRUCTIONS}`,
         ? `codex exec${dangerFlag}${modelFlag}${effortFlag} "$(cat '${promptFileName}')"`
         : agentCli === 'opencode'
           ? `opencode run --format json${dangerFlag}${modelFlag}${effortFlag} < '${promptFileName}' | tee '${eventsFileName}'`
-          : `claude --session-id ${cliSessionId}${dangerFlag}${modelFlag}${effortFlag}${settingsFlag} "$(cat '${promptFileName}')"`;
+          : `claude --session-id ${cliSessionId}${dangerFlag}${modelFlag}${effortFlag}${advisorArg}${settingsFlag} "$(cat '${promptFileName}')"`;
       // Write prompt to a separate file to avoid shell escaping issues with backticks, quotes, etc.
       fs.writeFileSync(path.join(agentCwd, promptFileName), prompt, 'utf-8');
       ensureLauncherArtifactsIgnored(agentCwd);
@@ -2655,7 +2656,7 @@ ${unsetKey ? 'unset ANTHROPIC_API_KEY\n' : ''}if ! command -v claude >/dev/null 
     if [ -x "$p/claude" ]; then PATH="$p:$PATH"; break; fi
   done
 fi
-${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}claude --resume ${cliSessionId}${dangerFlag}${modelFlag}${effortFlag}${settingsFlag} "$(cat '${resumePromptFile}')"
+${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}claude --resume ${cliSessionId}${dangerFlag}${modelFlag}${effortFlag}${advisorArg}${settingsFlag} "$(cat '${resumePromptFile}')"
 `;
         fs.writeFileSync(path.join(agentCwd, resumeScriptName), resumeScript, { mode: 0o755 });
         agent.cliSessionId = cliSessionId;
@@ -2713,7 +2714,7 @@ ${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}codex exec resume${da
       // using opencode's own default model.
       agent.cli = agentCli;
       agent.model = agentCli === 'claude'
-        ? modelShortName
+        ? (launch.fallback ? flags.model : modelShortName)
         : agentCli === 'opencode'
           ? (opencodeModel ? `opencode:${opencodeModel}` : 'opencode')
           : 'codex';
@@ -2721,7 +2722,8 @@ ${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}codex exec resume${da
       // override), 'role' (Agents-tab slot), 'preset' (shipped default), or
       // 'default'. Recorded so the UI can explain a model that isn't the one
       // picked in the UI, rather than leaving it to be read as a bug.
-      agent.modelSource = modelSource;
+      agent.modelSource = launch.fallback ? 'fallback' : modelSource;
+      agent.advisor = advisorArg ? launch.advisor : null;
       agent.startedAt = new Date().toISOString();
       agent.agentCwd = agentCwd;
       agent.injectedLearnings = learningsResult.injected;
@@ -3632,6 +3634,9 @@ ${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}codex exec resume${da
       runRoles: require('../run-roles').runRoleSummary(wf),
       limitBlocked: limitBlocked.length ? limitBlocked : null,
       maxReviewRounds: config.max_review_rounds || DEFAULT_MAX_REVIEW_ROUNDS,
+      // The run's cost against its cap (lib/run-budget.js). Running agents are
+      // as of the last budget check (once a minute), not this request.
+      budget: wf ? budgetView(wf) : null,
       // The kickoff interview's session is not a workflow agent, so its
       // liveness is reported here for the step card (lib/kickoff-interview.js).
       interview: wf && wf.currentStep === kickoffInterview.STEP
@@ -5468,8 +5473,26 @@ ${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}codex exec resume${da
       return res.json({ workflow: wf });
     }
 
+    // --- Leave a cost-cap stop (lib/run-budget.js) ---
+    // budget_continue keeps the same agents (after topping up usage credits,
+    // say); budget_fallback switches every later launch to the configured
+    // fallback agent. Either raises the cap by another max_usd, and the step
+    // the stop interrupted is relaunched as the Relaunch button would.
+    let relaunchAfterBudget = false;
+    if (action === 'budget_continue' || action === 'budget_fallback') {
+      const cfg = budgetCfg();
+      const cost = runBudget.runCost(wf, (a) => liveUsage(wf, a)).costUSD;
+      const r = runBudget.resume(wf, action, cfg, cost);
+      if (r.error) return res.status(400).json({ error: r.error });
+      console.log(`[budget] ${wf.id}: ${action}; cap now $${wf.budgetMaxUSD}${wf.fallbackLaunch ? `, fallback ${wf.fallbackLaunch.cli}/${wf.fallbackLaunch.model}/${wf.fallbackLaunch.effort}` : ''}`);
+      state.saveWorkflow(wf);
+      if (wf.autoAdvance) startAutoAdvanceTimer();
+      if (!r.relaunch) { broadcast('workflow-updated', {}); return res.json({ workflow: wf }); }
+      relaunchAfterBudget = true;
+    }
+
     // --- Relaunch: reset current step and re-enter it ---
-    if (action === 'relaunch') {
+    if (action === 'relaunch' || relaunchAfterBudget) {
       const step = wf.steps[wf.currentStep];
       if (!step) return res.status(400).json({ error: 'no step to relaunch' });
       console.log(`[workflow] Relaunching step=${wf.currentStep}`);
@@ -6005,6 +6028,90 @@ Fix only the issues raised. Commit your changes.`,
    * `logsPath/<window>-<wf.id>.log` all along, and GET /workflow/log falls back
    * to that file once the window is gone.
    */
+  // ── Run cost cap (lib/run-budget.js) ──────────────────────────────────────
+  // Checked once a minute, with running agents read live from their own usage
+  // records, so one runaway agent cannot run far past the cap before it ends.
+  const budgetCfg = () => runBudget.budgetConfig(config);
+  const agentLiveKey = (a) => `${a.window || a.role}|${a.startedAt || ''}`;
+  let lastLiveUsage = { wfId: null, byAgent: new Map() };
+
+  /** Usage so far of a running agent, or null when it cannot be read. */
+  function liveUsage(wf, a) {
+    try {
+      if (a.cli === 'codex') {
+        if (!a.window) return null;
+        const got = codexTelemetry.captureFromLog(path.join(logsPath, `${a.window}-${wf.id}.log`));
+        return got ? { costUSD: tokenPricing.costUSD(got.usage.model || a.model, got.usage), source: 'codex-rollout' } : null;
+      }
+      if (a.cli && a.cli !== 'claude') return null; // OpenCode reports only at the end
+      if (!a.startedAt || !a.agentCwd || !a.cliSessionId) return null;
+      return computeTokenUsage(a.startedAt, new Date().toISOString(), a.agentCwd, a.model, a.cliSessionId);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /** The run's cost against its cap, for GET /workflow and the hub. */
+  function budgetView(wf) {
+    const cfg = budgetCfg();
+    const cached = lastLiveUsage.wfId === wf.id ? lastLiveUsage.byAgent : new Map();
+    const cost = runBudget.runCost(wf, (a) => cached.get(agentLiveKey(a)) || null);
+    return {
+      ...cost,
+      maxUSD: runBudget.capFor(wf, cfg),
+      configMaxUSD: cfg.max_usd,
+      fallback: cfg.fallback,
+      stop: wf.budgetStop || null,
+      fallbackActive: !!wf.fallbackLaunch,
+      events: wf.budgetEvents || [],
+    };
+  }
+
+  function budgetTick() {
+    const wf = state.loadWorkflow();
+    if (!wf || wf.currentStep === 'completed' || wf.budgetStop) return;
+    const cfg = budgetCfg();
+    if (!(cfg.max_usd > 0)) return;
+    const byAgent = new Map();
+    const cost = runBudget.runCost(wf, (a) => {
+      const u = liveUsage(wf, a);
+      if (u) byAgent.set(agentLiveKey(a), u);
+      return u;
+    });
+    lastLiveUsage = { wfId: wf.id, byAgent };
+    if (runBudget.shouldStop(wf, cost.costUSD, cfg)) stopForBudget(wf, cost);
+  }
+
+  // Stop everything the run is doing: running agents are closed (keeping the
+  // usage they reached), auto-advance pauses, and launches are refused until
+  // the owner continues or switches to the fallback agent.
+  function stopForBudget(wf, cost) {
+    const cap = runBudget.capFor(wf, budgetCfg());
+    const now = new Date().toISOString();
+    let stopped = 0;
+    for (const a of runBudget.currentAgents(wf)) {
+      if (a.status !== 'running') continue;
+      if (!a.tokenUsage) a.tokenUsage = liveUsage(wf, a);
+      try { if (wf.sessionName && a.window) tmuxOps.killWindowAndChildren(`${wf.sessionName}:${a.window}`); } catch (_) {}
+      a.status = 'error';
+      a.error = `Stopped: the run reached its cost cap ($${cost.costUSD} of $${cap})`;
+      a.completedAt = now;
+      a.reaped = true;
+      stopped += 1;
+    }
+    wf.budgetStop = { at: now, costUSD: cost.costUSD, maxUSD: cap, step: wf.currentStep, stoppedAgents: stopped, autoAdvanceWas: !!wf.autoAdvance };
+    wf.autoAdvance = false;
+    stopAutoAdvanceTimer();
+    state.saveWorkflow(wf);
+    broadcast('workflow-updated', {});
+    console.warn(`[budget] ${wf.id}: cost $${cost.costUSD} reached the cap $${cap}; stopped ${stopped} agent(s), auto-advance paused`);
+  }
+
+  const budgetTimer = setInterval(() => {
+    try { budgetTick(); } catch (e) { console.error('[budget] tick error:', e.message); }
+  }, 60 * 1000);
+  if (budgetTimer.unref) budgetTimer.unref();
+
   function reapAgentWindow(wf, agent) {
     if (config.reap_finished_agents === false) return;
     if (!wf || !wf.sessionName || !agent || !agent.window || agent.reaped) return;
@@ -6040,6 +6147,7 @@ Fix only the issues raised. Commit your changes.`,
         ts.cumulativeTokens.cacheRead    += a.tokenUsage.cacheRead    || 0;
         ts.cumulativeTokens.cacheCreate  += a.tokenUsage.cacheCreate  || 0;
         ts.cumulativeTokens.costUSD      += a.tokenUsage.costUSD      || 0;
+        addAdvisorTotals(ts.cumulativeTokens, a.tokenUsage.advisor);
       }
     }
   }
@@ -6056,8 +6164,17 @@ Fix only the issues raised. Commit your changes.`,
         step.cumulativeTokens.cacheRead    += a.tokenUsage.cacheRead    || 0;
         step.cumulativeTokens.cacheCreate  += a.tokenUsage.cacheCreate  || 0;
         step.cumulativeTokens.costUSD      += a.tokenUsage.costUSD      || 0;
+        addAdvisorTotals(step.cumulativeTokens, a.tokenUsage.advisor);
       }
     }
+  }
+
+  // The advisor's calls and cost, rolled up with the rest (costUSD above
+  // already includes the advisor's cost; these say how much of it it was).
+  function addAdvisorTotals(totals, advisor) {
+    if (!advisor) return;
+    totals.advisorCalls = (totals.advisorCalls || 0) + (advisor.calls || 0);
+    totals.advisorCostUSD = (totals.advisorCostUSD || 0) + (advisor.costUSD || 0);
   }
 
   function handleTaskFeedback(wf, taskIdx, role, feedback, res) {
@@ -11319,6 +11436,8 @@ ${FIX_EXECUTION_EFFICIENCY_INSTRUCTIONS}${STRUCTURED_FEEDBACK_INSTRUCTIONS}`,
   // For reconcile tracks (lib/api/reconcile.js), which run their agents beside
   // the workflow slot: the same launcher, reporting to the track's endpoint.
   router.launchAgents = launchWorkflowAgents;
+  // The minute's cost-cap check, run on demand (tests; lib/run-budget.js).
+  router.budgetTick = budgetTick;
 
   return router;
 }

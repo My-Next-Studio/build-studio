@@ -21,6 +21,71 @@ that move underneath you without your having edited anything.
 
 ---
 
+## 2026-11-26 — Advisor per step group, a cost cap per run, usage credits, Claude costs halved
+
+### Added
+
+- **An advisor per step group (Claude Code only).** Agents → Agent CLIs has a
+  fourth column, Advisor, on each group row that runs Claude: pick `fable`,
+  `opus`, `sonnet` or a full model id, and that group's agents start with
+  `claude --advisor <model>`. Claude Code then consults the stronger model
+  before committing to an approach and before reporting done. The advisor must
+  rank at or above the agent's model, or Claude Code runs without it. On a
+  subscription, a Fable advisor bills to usage credits; any other advisor
+  counts toward the plan's limits. Codex and OpenCode rows show no advisor.
+  Draft sessions on Claude get the advisor too.
+- **Advisor use per agent and per run.** Each agent's card shows `advisor ×N`
+  with the advisor's model and cost, counted from the transcript, and the run's
+  cost line sums the calls and cost for the run.
+- **A cost cap per workflow run.** Once a minute the run's cost is computed: an
+  API-equivalent estimate (tokens × API prices) for every agent it launched,
+  including replaced ones and running ones read live. At the cap (default
+  $100) the run stops: running agents are stopped, nothing new launches, and
+  auto-advance pauses. The run's page then offers **Continue with the same
+  agents** (after topping up usage credits, say) or **Continue on** the
+  fallback agent (default Opus 5.5 at medium effort, no advisor), each raising
+  the cap by another step and relaunching the stopped step. Set in
+  `.build-studio/config.yaml`:
+  ```yaml
+  run_budget:
+    max_usd: 100          # 0 turns the cap off
+    fallback: { cli: claude, model: claude-opus-5-5, effort: medium }
+  ```
+- **Usage credits in Account usage.** The Claude card shows whether usage
+  credits are on (and why not, e.g. "out of credits"), what has been used
+  against the cap, and the balance when the account reports one.
+
+### Changed
+
+- **Claude agent costs are about half what they showed.** Claude Code writes a
+  response's usage on every content-block record of the transcript, and Build
+  Studio summed every record, so a response counted once per block: measured
+  at 1.8–2.9× the real output tokens and 1.6–2.3× the cache reads. Each
+  response now counts once. Costs recorded before this update keep their old,
+  inflated values; compare runs from before and after with that in mind.
+- **Prices:** Claude Fable 5.2 ($8/$40) and Claude Haiku 5.5 ($0.10/$0.50) are
+  priced; Claude Sonnet 5.5 cache reads are $0.10 per million (were $0.20).
+
+### Upgrade steps
+
+**In Build Studio** — hub and project-server: rebuild the hub (`npx next build`
+in `packages/hub`), run `node inject-resources.js` without `--sync-only`, and
+restart the app.
+
+**In each managed project** — nothing required: the cost cap applies at $100
+by default. To change it or the fallback agent, add the `run_budget` block
+above to the project's config. A project that runs long, expensive runs on
+purpose should raise `max_usd` (or set it to 0) before its next run.
+
+### Notes for forks
+
+- Token usage from a Claude transcript goes through `lib/claude-usage.js`
+  `sumTranscript`, which counts a response once by `message.id`. Summing
+  records directly double-counts; route any new reader through it.
+- `wf.fallbackLaunch` overrides every group's CLI, model and effort in
+  `resolveStepLaunchSettings` and drops the advisor. It is set only by
+  `budget_fallback`.
+
 ## 2026-11-24 — Approve a gate-flagged merge from the hub or a remote assistant
 
 ### Added

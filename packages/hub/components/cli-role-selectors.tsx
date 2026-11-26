@@ -75,16 +75,19 @@ export function CliRoleSelectors({ value, groups, catalog, onChange, disabled = 
   const slots = value.groups || {}
 
   /** Patch one group's slot, leaving the others untouched. */
-  const patchGroup = (key: string, slot: { cli?: Cli | null; model?: string | null; effort?: string | null }) => {
-    const current = slots[key] || { cli: null, model: null, effort: null }
+  const patchGroup = (key: string, slot: { cli?: Cli | null; model?: string | null; effort?: string | null; advisor?: string | null }) => {
+    const current = slots[key] || { cli: null, model: null, effort: null, advisor: null }
     onChange({ groups: { ...slots, [key]: { ...current, ...slot } } } as Partial<CliBlock>)
   }
+  // Claude Code's advisor (`--advisor`): the aliases first, then the catalog's
+  // Claude ids without the [1m] tier (the advisor takes a plain model id).
+  const advisorOptions = ['fable', 'opus', 'sonnet', ...((catalog?.claude.models || []).filter(m => !m.endsWith('[1m]') && !['fable', 'opus', 'sonnet'].includes(m)))]
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       {rows.map(row => {
         const isDefaultRow = row.key === DEFAULT_ROW.key
-        const slot = isDefaultRow ? null : (slots[row.key] || { cli: null, model: null, effort: null })
+        const slot = isDefaultRow ? null : (slots[row.key] || { cli: null, model: null, effort: null, advisor: null })
         // A group inherits the Default CLI when its own slot is unset, so the
         // row DISPLAYS a CLI it has not been assigned — which is why moving
         // Default looks like it silently moved the groups too. Track that so an
@@ -99,7 +102,7 @@ export function CliRoleSelectors({ value, groups, catalog, onChange, disabled = 
         const effortOptions = catalog ? effortOptionsFor(rowCli, model, catalog) : []
         const setCli = (c: Cli | null) => isDefaultRow
           ? onChange({ default: c || 'claude', default_model: null, default_effort: null } as Partial<CliBlock>)
-          : patchGroup(row.key, { cli: c, model: null, effort: null })
+          : patchGroup(row.key, { cli: c, model: null, effort: null, advisor: null })
         const setModel = (v: string | null) => isDefaultRow
           ? onChange({ default_model: v, default_effort: null } as Partial<CliBlock>)
           : patchGroup(row.key, { model: v, effort: null })
@@ -194,6 +197,28 @@ export function CliRoleSelectors({ value, groups, catalog, onChange, disabled = 
                 </div>
               )}
             </div>
+            {/* 4. Advisor — Claude Code only; a stronger model the agent consults */}
+            {!isDefaultRow && (
+              <div style={{ width: 150, flexShrink: 0, minWidth: 0 }}
+                title={rowCli === 'claude'
+                  ? 'Advisor (Claude Code --advisor): a stronger model the agent consults before committing to an approach and before it reports done. It must rank at or above the agent\'s model, or Claude Code runs without it. A Fable advisor bills to usage credits.'
+                  : 'Only Claude Code has an advisor'}>
+                {rowCli === 'claude' ? (
+                  <SearchableSelect
+                    value={slot!.advisor ?? null}
+                    options={advisorOptions}
+                    onChange={v => patchGroup(row.key, { advisor: v })}
+                    placeholder="no advisor"
+                    allowClear
+                    disabled={disabled}
+                  />
+                ) : (
+                  <div style={{ fontFamily: 'var(--mono)', fontSize: 9, color: 'var(--muted)', padding: '6px 8px', opacity: 0.5 }}>
+                    no advisor
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )
       })}

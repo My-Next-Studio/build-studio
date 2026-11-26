@@ -96,6 +96,34 @@ function readClaudeToken({ platform = process.platform, home = os.homedir(), exe
   }
 }
 
+/** A money object `{ amount_minor, currency, exponent }` as a number, or null. */
+function money(m) {
+  if (!m || typeof m !== 'object' || !Number.isFinite(Number(m.amount_minor))) return null;
+  const exp = Number.isFinite(Number(m.exponent)) ? Number(m.exponent) : 2;
+  return Number(m.amount_minor) / 10 ** exp;
+}
+
+/**
+ * The usage-credits part of Claude's usage response (`spend`), reduced to what
+ * the panel shows. `balance` stays null when the response carries none.
+ */
+function usageCredits(spend) {
+  const currency = (spend.used && spend.used.currency) || (spend.limit && spend.limit.currency) || null;
+  const b = spend.balance;
+  const balance = b === null || b === undefined ? null
+    : typeof b === 'object' ? money(b)
+      : Number.isFinite(Number(b)) ? Number(b) : null;
+  return {
+    enabled: spend.enabled === true,
+    disabledReason: spend.disabled_reason || null,
+    used: money(spend.used),
+    limit: money(spend.limit),
+    balance,
+    currency,
+    percent: Number.isFinite(Number(spend.percent)) ? Number(spend.percent) : null,
+  };
+}
+
 async function collectClaude(deps = {}) {
   const token = readClaudeToken(deps);
   if (!token) return unavailable('no Claude Code credentials');
@@ -117,6 +145,9 @@ async function collectClaude(deps = {}) {
     data.sevenDay = { utilizationPct: toPct(body.seven_day.utilization), resetsAt: body.seven_day.resets_at || null };
   }
   if (body.extra_usage) data.extraUsage = body.extra_usage; // shape varies — pass through, UI reads defensively
+  // Usage credits: status, spend against the cap, and the balance when the
+  // account has one. A Fable advisor bills here, so it is worth seeing.
+  if (body.spend && typeof body.spend === 'object') data.credits = usageCredits(body.spend);
   if (!Object.keys(data).length) return failure('usage payload had no recognizable windows');
   return ok(data);
 }
@@ -247,6 +278,7 @@ module.exports = {
   collectCodex,
   collectOpenRouter,
   readOpenRouterKey,
+  usageCredits,
   resetCacheForTests,
   CACHE_PATH,
   CACHE_TTL_MS,

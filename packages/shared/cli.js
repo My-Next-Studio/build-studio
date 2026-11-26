@@ -185,14 +185,33 @@ function isValidEffortToken(v) {
 // Shape a raw cli block (any source) into the canonical 9-field form, nulls
 // for unset. `default: null` means "not configured globally" — callers merge
 // over their own fallback (CLI_DEFAULTS.claude at project level).
-/** One group's slot: whatever of {cli, model, effort} has been set. */
+/** One group's slot: whatever of {cli, model, effort, advisor} has been set. */
 function normalizeGroupSlot(raw) {
   const s = raw && typeof raw === 'object' ? raw : {};
   return {
     cli: VALID_CLIS.includes(s.cli) ? s.cli : null,
     model: typeof s.model === 'string' && s.model ? s.model : null,
     effort: isValidEffortToken(s.effort) ? s.effort : null,
+    advisor: isValidAdvisorToken(s.advisor) ? s.advisor : null,
   };
+}
+
+// The advisor model Claude Code consults (`claude --advisor <model>`): an alias
+// (fable, opus, sonnet) or a full id. It goes onto a shell command line, so only
+// plain id characters are accepted.
+const ADVISOR_TOKEN_RE = /^[a-z][a-z0-9.-]{1,63}$/;
+function isValidAdvisorToken(v) {
+  return typeof v === 'string' && ADVISOR_TOKEN_RE.test(v);
+}
+
+/**
+ * The `--advisor` fragment. Only Claude Code has an advisor; for the other CLIs
+ * the setting is ignored. Passed through as written: Claude Code resolves its
+ * own aliases, and refuses a pairing where the advisor ranks below the main
+ * model (the session then runs without one).
+ */
+function advisorFlag(cli, advisor) {
+  return cli === 'claude' && isValidAdvisorToken(advisor) ? ` --advisor ${advisor}` : '';
 }
 
 /**
@@ -232,7 +251,7 @@ function normalizeCliBlock(raw) {
   for (const [key, slot] of Object.entries(groupsRaw || {})) {
     if (!GROUP_KEY_RE.test(String(key))) continue;
     const s = normalizeGroupSlot(slot);
-    if (s.cli || s.model || s.effort) groups[key] = s;
+    if (s.cli || s.model || s.effort || s.advisor) groups[key] = s;
   }
   return {
     default: VALID_CLIS.includes(b.default) ? b.default : null,
@@ -283,7 +302,7 @@ function validateCliPatch(body) {
     const groups = {};
     for (const [key, slot] of Object.entries(b.groups)) {
       if (!GROUP_KEY_RE.test(String(key))) return { error: `invalid group key: ${key}` };
-      if (slot === null) { groups[key] = { cli: null, model: null, effort: null }; continue; }
+      if (slot === null) { groups[key] = { cli: null, model: null, effort: null, advisor: null }; continue; }
       if (typeof slot !== 'object' || Array.isArray(slot)) {
         return { error: `groups.${key} must be an object or null` };
       }
@@ -296,7 +315,10 @@ function validateCliPatch(body) {
       if (slot.effort !== undefined && slot.effort !== null && !isValidEffortToken(slot.effort)) {
         return { error: `groups.${key}.effort must be an effort token (e.g. low, high, max) or null` };
       }
-      groups[key] = { cli: slot.cli || null, model: slot.model || null, effort: slot.effort || null };
+      if (slot.advisor !== undefined && slot.advisor !== null && !isValidAdvisorToken(slot.advisor)) {
+        return { error: `groups.${key}.advisor must be a Claude model alias or id (e.g. fable, opus, claude-fable-5-2) or null` };
+      }
+      groups[key] = { cli: slot.cli || null, model: slot.model || null, effort: slot.effort || null, advisor: slot.advisor || null };
     }
     patch.groups = groups;
   }
@@ -439,12 +461,22 @@ function resolveStepLaunchSettings(stepKey, wf, cliConfig, groups) {
     ? w.developerCli
     : groupKey === 'review' && w.type === 'execution' ? w.reviewerCli : null;
 
+  // A run that passed its cost cap and was continued on the fallback agent
+  // (lib/run-budget.js) launches every later step on that agent, whatever the
+  // groups say, and without an advisor.
+  const fb = w.fallbackLaunch && typeof w.fallbackLaunch === 'object' ? normalizeGroupSlot(w.fallbackLaunch) : null;
+  if (fb && fb.cli) {
+    const fbModel = isModelCompatibleWithCli(fb.cli, fb.model) ? fb.model : null;
+    return { cli: fb.cli, model: fbModel, effort: fb.effort, advisor: null, group: groupKey, fallback: true, ...buildCliFlags(fb.cli, fbModel, fb.effort), advisorFlag: '' };
+  }
+
   const cli = legacyCli || slot.cli || cfg.default || 'claude';
   const rawModel = slot.model || cfg.default_model || null;
   const model = isModelCompatibleWithCli(cli, rawModel) ? rawModel : null;
   const rawEffort = slot.effort || cfg.default_effort || null;
   const effort = isValidEffortToken(rawEffort) ? rawEffort : null;
-  return { cli, model, effort, group: groupKey, ...buildCliFlags(cli, model, effort) };
+  const advisor = cli === 'claude' ? slot.advisor : null;
+  return { cli, model, effort, advisor, group: groupKey, ...buildCliFlags(cli, model, effort), advisorFlag: advisorFlag(cli, advisor) };
 }
 
 /**
@@ -614,4 +646,6 @@ module.exports = {
   migrateRoleSlotsToGroups,
   resolveStepLaunchSettings,
   validateCliPatch,
+  isValidAdvisorToken,
+  advisorFlag,
 };

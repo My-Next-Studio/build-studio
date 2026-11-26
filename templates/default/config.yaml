@@ -262,3 +262,12 @@ worktree_env_files: []
 #   bugfix_slip_analysis: true   # fault slip-through analysis on bug fixes
 #   max_injected: 6      # Known Learnings entries per agent prompt
 #   max_entries_per_domain: 25
+#
+# run_budget — a safety cap on what one workflow run may cost (API-equivalent:
+#   tokens × API prices, advisor included). Checked once a minute; at the cap
+#   the run stops its agents and pauses, and you continue on the same agents
+#   (the cap rises by another max_usd) or on the fallback agent. Defaults apply
+#   without this block; max_usd: 0 turns the cap off.
+# run_budget:
+#   max_usd: 100
+#   fallback: { cli: claude, model: claude-opus-5-5, effort: medium }

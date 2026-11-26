@@ -12,6 +12,8 @@ export interface CliGroupSlot {
   cli: Cli | null
   model: string | null
   effort: string | null
+  /** Claude Code's `--advisor` model (alias or id); ignored for other CLIs. */
+  advisor?: string | null
 }
 
 export interface CliBlock {

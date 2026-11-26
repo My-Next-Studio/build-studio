@@ -50,7 +50,13 @@ const RATES = {
   'claude-opus-5':    { input: 5,  output: 25, cacheRead: 0.5,  cacheWrite: 6.25 },
   'claude-opus-4-8':  { input: 5,  output: 25, cacheRead: 0.5,  cacheWrite: 6.25 },
   'claude-opus-4-7':  { input: 5,  output: 25, cacheRead: 0.5,  cacheWrite: 6.25 },
-  'claude-sonnet-5-5':{ input: 2,  output: 10, cacheRead: 0.2,  cacheWrite: 2.5 },
+  // Cache reads are $0.10 on Sonnet 5.5 (was 0.2 here); read 2026-11-26.
+  'claude-sonnet-5-5':{ input: 2,  output: 10, cacheRead: 0.1,  cacheWrite: 2.5 },
+  // Fable 5.2: $8/$40, cache reads $0.20 (read 2026-11-26). The common advisor
+  // model, so its rate decides what an advisor run costs.
+  'claude-fable-5-2': { input: 8,  output: 40, cacheRead: 0.2,  cacheWrite: 10 },
+  // Haiku 5.5, prompts up to 100K tokens ($0.50/$2.50 beyond).
+  'claude-haiku-5-5': { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
   // $2/$10 was introductory pricing that became standard; the table had the
   // $3/$15 the price was scheduled to rise to, which never happened.
   'claude-sonnet-5':  { input: 2,  output: 10, cacheRead: 0.2,  cacheWrite: 2.5 },

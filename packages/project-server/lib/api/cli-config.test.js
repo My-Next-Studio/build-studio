@@ -88,7 +88,7 @@ test('PUT accepts per-group CLI slots, rejects invalid CLIs', async () => {
   const cleared = await put(app, { groups: { build: null } });
   assert.equal(cleared.status, 200);
   const local2 = JSON.parse(fs.readFileSync(path.join(projectRoot, '.build-studio', 'local.json'), 'utf8'));
-  assert.deepEqual(local2.cli.groups.build, { cli: null, model: null, effort: null });
+  assert.deepEqual(local2.cli.groups.build, { cli: null, model: null, effort: null, advisor: null });
 });
 
 test('PUT still rejects a body with no recognized keys', async () => {

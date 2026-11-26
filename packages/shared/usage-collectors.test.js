@@ -237,3 +237,17 @@ test('collectUsage: cache file (not just memory) short-circuits a cold process',
   assert.equal(r.fetchedAt, result.fetchedAt);
   assert.equal(fetchImpl.calls.length, 0);
 });
+
+// Usage credits (`spend` in Claude's usage response), as the panel shows them.
+test('usageCredits: status, spend against the cap, and no balance when none is sent', () => {
+  const { usageCredits } = require('./usage-collectors');
+  const c = usageCredits({
+    used: { amount_minor: 0, currency: 'EUR', exponent: 2 },
+    limit: { amount_minor: 5000, currency: 'EUR', exponent: 2 },
+    percent: 0, enabled: false, disabled_reason: 'out_of_credits', balance: null,
+  });
+  assert.deepEqual(c, { enabled: false, disabledReason: 'out_of_credits', used: 0, limit: 50, balance: null, currency: 'EUR', percent: 0 });
+  const withBalance = usageCredits({ enabled: true, used: { amount_minor: 1250, currency: 'EUR', exponent: 2 }, balance: { amount_minor: 3750, currency: 'EUR', exponent: 2 } });
+  assert.equal(withBalance.balance, 37.5);
+  assert.equal(withBalance.used, 12.5);
+});

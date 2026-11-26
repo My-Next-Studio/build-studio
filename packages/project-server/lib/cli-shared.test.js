@@ -141,7 +141,7 @@ test('normalizeCliBlock: canonical shape, junk dropped', () => {
     extra: 'ignored',
   });
   assert.equal(n.default, 'opencode');
-  assert.deepEqual(n.groups.build, { cli: 'codex', model: 'gpt-5.2-codex', effort: 'high' });
+  assert.deepEqual(n.groups.build, { cli: 'codex', model: 'gpt-5.2-codex', effort: 'high', advisor: null });
   // review's only values were an invalid CLI and a shell-unsafe effort; with
   // both dropped nothing is left, so the group is not stored at all.
   assert.equal('review' in n.groups, false);
@@ -160,8 +160,8 @@ test('migration: the old role slots become groups, so a pull changes nothing', (
     reviewer_cli: 'claude', reviewer_model: 'sonnet5', reviewer_effort: 'high',
   };
   const g = migrateRoleSlotsToGroups(legacy);
-  assert.deepEqual(g.build, { cli: 'codex', model: 'gpt-5.6-sol', effort: 'high' });
-  assert.deepEqual(g.review, { cli: 'claude', model: 'sonnet5', effort: 'high' });
+  assert.deepEqual(g.build, { cli: 'codex', model: 'gpt-5.6-sol', effort: 'high', advisor: null });
+  assert.deepEqual(g.review, { cli: 'claude', model: 'sonnet5', effort: 'high', advisor: null });
   assert.equal('plan' in g, false); // plan steps used default_*, which survives as-is
 });
 
@@ -337,7 +337,7 @@ test('validateCliPatch: accepts a group patch, rejects junk', () => {
 
 test('validateCliPatch: a null group slot clears it', () => {
   const { patch } = validateCliPatch({ groups: { build: null } });
-  assert.deepEqual(patch.groups.build, { cli: null, model: null, effort: null });
+  assert.deepEqual(patch.groups.build, { cli: null, model: null, effort: null, advisor: null });
 });
 
 test('validateCliPatch: block-level fields and use_global still validate', () => {
@@ -346,4 +346,50 @@ test('validateCliPatch: block-level fields and use_global still validate', () =>
   assert.equal(validateCliPatch({ use_global: true }).error, undefined);
   assert.match(validateCliPatch({ use_global: 'yes' }).error, /boolean/);
   assert.match(validateCliPatch({ default_effort: 'bad token' }).error, /effort token/);
+});
+
+// ─── Advisor (Claude Code `--advisor`) and the cost-cap fallback agent ──────
+
+test('advisor: a claude group passes --advisor; other CLIs never do', () => {
+  const groups = normalizeStepGroups(undefined);
+  const claude = resolveStepLaunchSettings('task_execution', {}, {
+    default: 'claude', groups: { build: { cli: 'claude', model: 'claude-sonnet-5-5', advisor: 'fable' } },
+  }, groups);
+  assert.equal(claude.advisor, 'fable');
+  assert.equal(claude.advisorFlag, ' --advisor fable');
+  const codex = resolveStepLaunchSettings('task_execution', {}, {
+    default: 'claude', groups: { build: { cli: 'codex', model: 'gpt-6.1-sol', advisor: 'fable' } },
+  }, groups);
+  assert.equal(codex.advisor, null);
+  assert.equal(codex.advisorFlag, '');
+});
+
+test('advisor: only plain alias or id tokens reach the command line', () => {
+  const { isValidAdvisorToken, advisorFlag } = require('@build-studio/shared/cli');
+  assert.ok(isValidAdvisorToken('fable'));
+  assert.ok(isValidAdvisorToken('claude-fable-5-2'));
+  for (const bad of ['', 'opus; rm -rf /', 'Fable', 'a', 'x'.repeat(70), null]) assert.equal(isValidAdvisorToken(bad), false, String(bad));
+  assert.equal(advisorFlag('claude', 'opus $(id)'), '');
+});
+
+test('advisor: the Agents-tab patch keeps a valid advisor and refuses a bad one', () => {
+  const ok = validateCliPatch({ groups: { build: { cli: 'claude', model: 'claude-sonnet-5-5', advisor: 'fable' } } });
+  assert.equal(ok.patch.groups.build.advisor, 'fable');
+  assert.match(validateCliPatch({ groups: { build: { advisor: 'fable && x' } } }).error, /advisor must be/);
+  // A group that only sets an advisor still counts as configured.
+  assert.equal(normalizeCliBlock({ groups: { build: { advisor: 'opus' } } }).groups.build.advisor, 'opus');
+});
+
+test('fallback agent: a capped run launches every step on it, with no advisor', () => {
+  const groups = normalizeStepGroups(undefined);
+  const cfg = { default: 'codex', groups: { build: { cli: 'claude', model: 'claude-sonnet-5-5', advisor: 'fable' }, review: { cli: 'codex', model: 'gpt-6.1-sol' } } };
+  const wf = { fallbackLaunch: { cli: 'claude', model: 'claude-opus-5-5', effort: 'medium' } };
+  for (const step of ['task_execution', 'code_review']) {
+    const s = resolveStepLaunchSettings(step, wf, cfg, groups);
+    assert.equal(s.fallback, true);
+    assert.equal(s.cli, 'claude');
+    assert.equal(s.model, 'claude-opus-5-5');
+    assert.equal(s.effort, 'medium');
+    assert.equal(s.advisorFlag, '');
+  }
 });
