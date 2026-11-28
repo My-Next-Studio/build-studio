@@ -21,7 +21,7 @@ that move underneath you without your having edited anything.
 
 ---
 
-## 2026-11-28 — The advisor counts toward the plan, not usage credits
+## 2026-11-28 — The advisor counts toward the plan; the scorecard writes each run once
 
 ### Fixed
 
@@ -32,14 +32,35 @@ that move underneath you without your having edited anything.
   pay only for work past the plan's limits, the advisor's included. Each call
   reads the agent's whole conversation without a cache, so an advisor uses
   quota quickly. The tooltips and the 2026-11-26 entry now say so.
+- **The scorecard held every run twice.** A run is written to
+  `.build-studio/scorecard.jsonl` when it reaches owner checks and again when
+  it completes, and both writes were appended. The Scorecard tab dedupes and
+  was right; anything summing the file directly counted each run twice. A
+  second write now appends only the agents that are new or changed.
+
+### Added
+
+- **Scorecard rows say how the agent was launched:** `effort`, `advisor`,
+  `advisorBlocked` (the setting that made Claude Code drop it), `advisorCalls`,
+  `advisorCostUSD`, and `cliSessionId`, so a row can be checked against its
+  transcript and two setups (say, Sonnet with an advisor and Opus without)
+  compared. Older rows have none of these.
 
 ### Upgrade steps
 
-**In Build Studio** — only for the corrected tooltips: rebuild the hub
-(`npx next build` in `packages/hub`), run `node inject-resources.js` without
-`--sync-only`, and restart the app.
+**In Build Studio** — rebuild the hub (`npx next build` in `packages/hub`), run
+`node inject-resources.js` without `--sync-only`, and restart the app.
 
-**In each managed project** — nothing to do.
+**In each managed project** — nothing required. Existing scorecards keep their
+duplicate rows, which the Scorecard tab ignores. Their Claude costs from before
+2026-11-26 are about twice the real figure (the counter fixed that day); read
+them as such, or recount them from the transcripts.
+
+### Notes for forks
+
+- `appendRun` compares against what the log already holds for the run,
+  ignoring `at`. A reader must still `dedupe`: rows written before this change
+  are doubled, and a changed agent is appended again rather than replaced.
 
 ## 2026-11-26 — Advisor per step group, a cost cap per run, usage credits, Claude costs halved
 

@@ -172,18 +172,51 @@ test('a run appends and reads back', () => {
   assert.equal(back[0].role, 'QA');
 });
 
-test('appending twice does not double the counts after dedupe', () => {
-  // A relaunched completion, or a seed followed by a real run, must not inflate
-  // every figure — the exact trap that made snapshots unusable (90 files, 12
-  // distinct runs).
+test('writing a run again appends nothing it already holds', () => {
+  // A run is written at owner checks and again at completion. Appending both
+  // doubled every run in the file, so anything summing it directly counted each
+  // run twice. Only the run's updatedAt moves between the two writes.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scorecard-'));
   const wf = wfWith([{ role: 'QA', startedAt: AFTER, tokenUsage: usage() }]);
-  appendRun(dir, wf, 'p');
-  appendRun(dir, wf, 'p');
-  assert.equal(readLog(dir).length, 2);
+  assert.equal(appendRun(dir, wf, 'p'), 1);
+  assert.equal(appendRun(dir, { ...wf, updatedAt: '2026-09-01T11:00:00.000Z' }, 'p'), 0);
+  assert.equal(readLog(dir).length, 1);
   const rows = aggregate(dedupe(readLog(dir)));
   assert.equal(rows[0].agents, 1);
   assert.equal(rows[0].tokens.cacheRead, 50000);
+});
+
+test('writing a run again appends the agents that changed or are new', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scorecard-'));
+  appendRun(dir, wfWith([{ role: 'QA', window: 'qa', startedAt: AFTER, status: 'running' }]), 'p');
+  const later = wfWith([
+    { role: 'QA', window: 'qa', startedAt: AFTER, status: 'done', tokenUsage: usage() },
+    { role: 'Knowledge Curator', window: 'learn', startedAt: AFTER, status: 'done' },
+  ]);
+  assert.equal(appendRun(dir, later, 'p'), 2);
+  const back = dedupe(readLog(dir));
+  assert.equal(back.length, 2);
+  assert.equal(back.find((r) => r.role === 'QA').status, 'done', 'the newer record wins');
+});
+
+test('a record says how its agent was launched: effort, advisor and session', () => {
+  const [r] = agentRecords(wfWith([{
+    role: 'Fullstack Dev', startedAt: AFTER, effort: 'high', advisor: 'fable', cliSessionId: 'sid-1',
+    tokenUsage: usage({ advisor: { calls: 3, model: 'claude-fable-5-2', costUSD: 4.2 } }),
+  }]), 'p');
+  assert.equal(r.effort, 'high');
+  assert.equal(r.advisor, 'fable');
+  assert.equal(r.advisorBlocked, null);
+  assert.equal(r.advisorCalls, 3);
+  assert.equal(r.advisorCostUSD, 4.2);
+  assert.equal(r.cliSessionId, 'sid-1');
+  const [blocked] = agentRecords(wfWith([{
+    role: 'Fullstack Dev', startedAt: AFTER,
+    advisorBlocked: { advisor: 'fable', name: 'DISABLE_TELEMETRY', source: '.claude/settings.json' },
+  }]), 'p');
+  assert.equal(blocked.advisor, null);
+  assert.equal(blocked.advisorBlocked, 'DISABLE_TELEMETRY');
+  assert.equal(blocked.advisorCalls, null, 'no usage recorded is not zero calls');
 });
 
 test('a missing or corrupt log degrades to empty, never throws', () => {

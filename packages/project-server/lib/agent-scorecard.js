@@ -135,6 +135,16 @@ function agentRecords(wf, project) {
       window: a.window || null,
       cli: a.cli || null,
       model: (tu && tu.model) || a.model || null,
+      // How it was launched, so two setups (say, Sonnet with an advisor and
+      // Opus without) can be told apart. `advisorBlocked` names the setting
+      // that made Claude Code drop the advisor the group asked for.
+      effort: a.effort || null,
+      advisor: a.advisor || null,
+      advisorBlocked: (a.advisorBlocked && a.advisorBlocked.name) || null,
+      advisorCalls: trusted && tu.advisor ? num(tu.advisor.calls) : null,
+      advisorCostUSD: trusted && tu.advisor && typeof tu.advisor.costUSD === 'number' ? tu.advisor.costUSD : null,
+      // The Claude session, so a row can be checked against its transcript.
+      cliSessionId: a.cliSessionId || null,
       status: a.status || null,
       durationMs: started && ended && ended >= started ? ended - started : null,
       tokens: trusted
@@ -272,14 +282,30 @@ function aggregate(records) {
 
 function logPath(statePath) { return path.join(statePath, 'scorecard.jsonl'); }
 
-/** Append a completed run's records. Advisory: never throws into a caller. */
+function recordKey(r) { return `${r.wfId} ${r.step} ${r.window || r.role} ${r.round || 1}`; }
+// A record without its timestamp: `at` is the run's updatedAt, which moves on
+// every save, so two writes of the same agent differ in it alone.
+function recordBody(r) { const { at, ...rest } = r; return JSON.stringify(rest); }
+
+/**
+ * Append a completed run's records. Advisory: never throws into a caller.
+ *
+ * Only records that are new, or that changed since this run last wrote them:
+ * the run is written when it reaches owner checks and again when it completes,
+ * and appending both doubled every run in the file (phoclub, 2026-11). Readers
+ * dedupe, but anything summing the file directly counted each run twice.
+ */
 function appendRun(statePath, wf, project) {
   try {
     const records = agentRecords(wf, project);
     if (!records.length) return 0;
+    const logged = new Map();
+    for (const r of readLog(statePath)) if (r.wfId === wf.id) logged.set(recordKey(r), recordBody(r));
+    const fresh = records.filter((r) => logged.get(recordKey(r)) !== recordBody(r));
+    if (!fresh.length) return 0;
     fs.mkdirSync(statePath, { recursive: true });
-    fs.appendFileSync(logPath(statePath), records.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
-    return records.length;
+    fs.appendFileSync(logPath(statePath), fresh.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+    return fresh.length;
   } catch (_) { return 0; }
 }
 
@@ -309,7 +335,7 @@ function dedupe(records) {
   // (agent-history.js) and per task. Keyed by role and step alone, the last
   // round replaced every earlier one on read, the loss the history exists to
   // fix. Rows from before the window field fall back to the role.
-  for (const r of records || []) seen.set(`${r.wfId} ${r.step} ${r.window || r.role} ${r.round || 1}`, r);
+  for (const r of records || []) seen.set(recordKey(r), r);
   return [...seen.values()];
 }
 
