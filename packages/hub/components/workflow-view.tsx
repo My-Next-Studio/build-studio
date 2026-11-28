@@ -137,7 +137,7 @@ function RunBudgetBar({ budget, advancing, onAdvance }: {
   const fb = budget.fallback
   const fbLabel = `${fb.model}${fb.effort ? ` · ${fb.effort}` : ''}${fb.cli !== 'claude' ? ` (${fb.cli})` : ''}`
   const line = (
-    <span title="API-equivalent estimate: tokens × API prices, for every agent this run launched. On a subscription it is not money spent, except what bills to usage credits (a Fable advisor).">
+    <span title="API-equivalent estimate: tokens × API prices, for every agent this run launched. On a subscription it is not money spent: it counts toward the plan's limits, and only work past them draws on usage credits.">
       run cost {usd(budget.costUSD)}{off ? '' : ` of ${usd(budget.maxUSD)} cap`}{advisor}
       {budget.unpriced > 0 ? ` · ${budget.unpriced} agent(s) not priced` : ''}
       {budget.fallbackActive ? ` · on fallback agent ${fbLabel}` : ''}

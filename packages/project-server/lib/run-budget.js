@@ -7,7 +7,8 @@
 // for every agent the run launched: finished ones from their recorded usage,
 // replaced ones from wf.agentHistory, running ones read live from their
 // transcript. On a subscription that figure is API-equivalent rather than
-// money spent, except what bills to usage credits (a Fable advisor).
+// money spent: it counts toward the plan's limits, advisor included, and only
+// work past them draws on usage credits.
 //
 // When the cost reaches the cap the run stops: running agents are stopped,
 // nothing new launches, and auto-advance pauses. The owner then chooses:

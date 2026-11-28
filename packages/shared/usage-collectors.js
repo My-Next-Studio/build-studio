@@ -146,7 +146,7 @@ async function collectClaude(deps = {}) {
   }
   if (body.extra_usage) data.extraUsage = body.extra_usage; // shape varies — pass through, UI reads defensively
   // Usage credits: status, spend against the cap, and the balance when the
-  // account has one. A Fable advisor bills here, so it is worth seeing.
+  // account has one: what work past the plan's limits draws on.
   if (body.spend && typeof body.spend === 'object') data.credits = usageCredits(body.spend);
   if (!Object.keys(data).length) return failure('usage payload had no recognizable windows');
   return ok(data);

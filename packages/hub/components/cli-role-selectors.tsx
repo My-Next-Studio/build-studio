@@ -201,7 +201,7 @@ export function CliRoleSelectors({ value, groups, catalog, onChange, disabled = 
             {!isDefaultRow && (
               <div style={{ width: 150, flexShrink: 0, minWidth: 0 }}
                 title={rowCli === 'claude'
-                  ? 'Advisor (Claude Code --advisor): a stronger model the agent consults before committing to an approach and before it reports done. It must rank at or above the agent\'s model, or Claude Code runs without it. A Fable advisor bills to usage credits.'
+                  ? 'Advisor (Claude Code --advisor): a stronger model the agent consults before committing to an approach and before it reports done. It must rank at or above the agent\'s model, or Claude Code runs without it. It counts toward the plan\'s limits like the agent itself, and each call reads the whole conversation, so it uses quota quickly.'
                   : 'Only Claude Code has an advisor'}>
                 {rowCli === 'claude' ? (
                   <SearchableSelect

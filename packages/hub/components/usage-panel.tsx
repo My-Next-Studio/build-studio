@@ -12,7 +12,7 @@ interface ClaudeData {
   fiveHour?: WindowUsage
   sevenDay?: WindowUsage
   extraUsage?: { is_enabled?: boolean; monthly_limit?: number; used_credits?: number; currency?: string } | null
-  /** Usage credits (shared/usage-collectors.js usageCredits); a Fable advisor bills here. */
+  /** Usage credits (shared/usage-collectors.js usageCredits): what work past the plan's limits draws on. */
   credits?: {
     enabled: boolean; disabledReason: string | null
     used: number | null; limit: number | null; balance: number | null

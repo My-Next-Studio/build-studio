@@ -21,6 +21,26 @@ that move underneath you without your having edited anything.
 
 ---
 
+## 2026-11-28 — The advisor counts toward the plan, not usage credits
+
+### Fixed
+
+- **Advisor billing was described wrongly.** The 2026-11-26 entry and the hub's
+  tooltips said a Fable advisor bills to usage credits on a subscription. It
+  does not: on a plan that includes Fable, 52 advisor calls over two days
+  counted toward the plan's limits and drew nothing from usage credits. Credits
+  pay only for work past the plan's limits, the advisor's included. Each call
+  reads the agent's whole conversation without a cache, so an advisor uses
+  quota quickly. The tooltips and the 2026-11-26 entry now say so.
+
+### Upgrade steps
+
+**In Build Studio** — only for the corrected tooltips: rebuild the hub
+(`npx next build` in `packages/hub`), run `node inject-resources.js` without
+`--sync-only`, and restart the app.
+
+**In each managed project** — nothing to do.
+
 ## 2026-11-26 — Advisor per step group, a cost cap per run, usage credits, Claude costs halved
 
 ### Added
@@ -31,8 +51,9 @@ that move underneath you without your having edited anything.
   `claude --advisor <model>`. Claude Code then consults the stronger model
   before committing to an approach and before reporting done. The advisor must
   rank at or above the agent's model, or Claude Code runs without it. On a
-  subscription, a Fable advisor bills to usage credits; any other advisor
-  counts toward the plan's limits. Codex and OpenCode rows show no advisor.
+  subscription the advisor counts toward the plan's limits, like the agent;
+  only work past them draws on usage credits. Codex and OpenCode rows show no
+  advisor.
   Draft sessions on Claude get the advisor too.
 - **Advisor use per agent and per run.** Each agent's card shows `advisor ×N`
   with the advisor's model and cost, counted from the transcript, and the run's
