@@ -388,27 +388,13 @@ test('advisor: the Agents-tab patch keeps a valid advisor and refuses a bad one'
   assert.equal(normalizeCliBlock({ groups: { build: { advisor: 'opus' } } }).groups.build.advisor, 'opus');
 });
 
-test('fallback agent: a capped run launches every step on it, with no advisor', () => {
-  const groups = normalizeStepGroups(undefined);
-  const cfg = { default: 'codex', groups: { build: { cli: 'claude', model: 'claude-sonnet-5-5', advisor: 'fable' }, review: { cli: 'codex', model: 'gpt-6.1-sol' } } };
-  const wf = { fallbackLaunch: { cli: 'claude', model: 'claude-opus-5-5', effort: 'medium' } };
-  for (const step of ['task_execution', 'code_review']) {
-    const s = resolveStepLaunchSettings(step, wf, cfg, groups);
-    assert.equal(s.fallback, true);
-    assert.equal(s.cli, 'claude');
-    assert.equal(s.model, 'claude-opus-5-5');
-    assert.equal(s.effort, 'medium');
-    assert.equal(s.advisorFlag, '');
-  }
-});
-
 test('model ids: only plain id tokens reach the command line, from any source', () => {
   const { isValidModelToken } = require('@build-studio/shared/cli');
   for (const ok of ['claude-sonnet-5-5[1m]', 'claude-opus-5-5', 'gpt-6.2-sol', 'openrouter/x-ai/grok-4.6', 'sonnet5[1m]']) assert.ok(isValidModelToken(ok), ok);
   for (const bad of ['opus; rm -rf ~', 'gpt $(id)', 'a`b`', 'x y', '-rf', '']) assert.equal(isValidModelToken(bad), false, bad);
   assert.equal(buildCliFlags('claude', 'opus; touch /tmp/x', 'high').modelFlag, '');
-  // The cost-cap fallback agent goes through the same check.
-  const s = resolveStepLaunchSettings('task_execution', { fallbackLaunch: { cli: 'claude', model: 'm$(id)', effort: 'medium' } }, {}, normalizeStepGroups(undefined));
+  // A group's model goes through the same check.
+  const s = resolveStepLaunchSettings('task_execution', {}, { groups: { build: { cli: 'claude', model: 'm$(id)' } } }, normalizeStepGroups(undefined));
   assert.equal(s.modelFlag, '');
   assert.match(validateCliPatch({ default_model: 'x; y' }).error, /model id/);
   assert.match(validateCliPatch({ groups: { build: { model: 'a|b' } } }).error, /model id/);

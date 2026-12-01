@@ -21,6 +21,37 @@ that move underneath you without your having edited anything.
 
 ---
 
+## 2026-12-01 — No more cost cap on a run
+
+### Changed
+
+- **A run no longer stops at a cost cap.** Since 2026-11-26 a run stopped at
+  $100 of estimated cost: running agents were killed mid-task, auto-advance
+  paused, and nothing launched until you chose to continue. On a subscription
+  that figure is an API-equivalent estimate, not money spent, and execution
+  runs with fix rounds reached it in normal work. The cap, its stop and the
+  *Continue on the fallback agent* choice are gone. The run-cost line stays,
+  with advisor calls and their share.
+- **`run_budget` in `.build-studio/config.yaml` is ignored.** Leaving it in
+  does nothing.
+
+### Upgrade steps
+
+**In Build Studio** — rebuild the hub and run the full inject, then restart
+the app (see 2026-11-30). A run that was stopped at its cap before the update
+stays stopped: relaunch its step from the Workflow tab and turn auto-advance
+back on.
+
+**In each managed project** — nothing to do. Optionally delete a `run_budget`
+block from `.build-studio/config.yaml`.
+
+### Notes for forks
+
+- `lib/run-budget.js` is now `lib/run-cost.js` and exports only `runCost` and
+  `currentAgents`. `GET /api/workflow` returns `runCost` in place of `budget`,
+  the `budget_continue` and `budget_fallback` actions are gone, and
+  `resolveStepLaunchSettings` no longer reads `wf.fallbackLaunch`.
+
 ## 2026-11-30 — A PRD review stops and asks you when only your answer can close it
 
 ### Changed

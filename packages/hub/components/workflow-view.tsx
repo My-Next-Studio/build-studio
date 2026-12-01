@@ -109,73 +109,27 @@ interface NeedsAttention {
   action: string
 }
 
-/** The run's cost against its cap (project-server lib/run-budget.js budgetView). */
-interface RunBudget {
+/** What the run has cost so far (project-server lib/run-cost.js). */
+interface RunCost {
   costUSD: number
   advisorCostUSD: number
   advisorCalls: number
   unpriced: number
-  maxUSD: number
-  configMaxUSD: number
-  fallback: { cli: string; model: string; effort: string }
-  stop: { at: string; costUSD: number; maxUSD: number; step: string; stoppedAgents: number } | null
-  fallbackActive: boolean
-  events: { at: string; action: string; costUSD: number; capWas: number; capNow: number }[]
 }
 
 /**
- * The run's cost line, and the stop when it reaches its cap. At the stop the
- * owner continues on the same agents (the cap rises by another step) or on the
- * fallback agent. Figures are API-equivalent estimates (tokens × API prices).
+ * The run's cost line. Shown, never acted on: figures are API-equivalent
+ * estimates (tokens × API prices), not money spent on a subscription.
  */
-function RunBudgetBar({ budget, advancing, onAdvance }: {
-  budget: RunBudget
-  advancing: boolean
-  onAdvance: (action?: string, extra?: Record<string, unknown>) => void
-}) {
-  const mono = 'var(--mono)'
+function RunCostLine({ cost }: { cost: RunCost }) {
   const usd = (v: number) => `$${v.toFixed(2)}`
-  const off = !(budget.maxUSD > 0)
-  const advisor = budget.advisorCalls > 0 ? ` · advisor ${budget.advisorCalls} call${budget.advisorCalls === 1 ? '' : 's'}, ${usd(budget.advisorCostUSD)}` : ''
-  const fb = budget.fallback
-  const fbLabel = `${fb.model}${fb.effort ? ` · ${fb.effort}` : ''}${fb.cli !== 'claude' ? ` (${fb.cli})` : ''}`
-  const line = (
-    <span title="API-equivalent estimate: tokens × API prices, for every agent this run launched. On a subscription it is not money spent: it counts toward the plan's limits, and only work past them draws on usage credits.">
-      run cost {usd(budget.costUSD)}{off ? '' : ` of ${usd(budget.maxUSD)} cap`}{advisor}
-      {budget.unpriced > 0 ? ` · ${budget.unpriced} agent(s) not priced` : ''}
-      {budget.fallbackActive ? ` · on fallback agent ${fbLabel}` : ''}
-    </span>
-  )
-  if (!budget.stop) {
-    return <div style={{ marginBottom: 8, fontFamily: mono, fontSize: 10, color: 'var(--muted)' }}>{line}</div>
-  }
+  const advisor = cost.advisorCalls > 0 ? ` · advisor ${cost.advisorCalls} call${cost.advisorCalls === 1 ? '' : 's'}, ${usd(cost.advisorCostUSD)}` : ''
   return (
-    <div style={{
-      marginBottom: 12, padding: '10px 14px', borderRadius: 4,
-      background: 'color-mix(in srgb, var(--orange) 10%, transparent)',
-      border: '1px solid color-mix(in srgb, var(--orange) 50%, transparent)',
-      fontFamily: mono, fontSize: 12, color: 'var(--text)',
-    }}>
-      <div style={{ fontWeight: 700, marginBottom: 4 }}>
-        Stopped at the cost cap: {usd(budget.stop.costUSD)} of {usd(budget.stop.maxUSD)}
-      </div>
-      <div style={{ fontSize: 11, color: 'var(--text-dim)', marginBottom: 10, lineHeight: 1.5 }}>
-        {budget.stop.stoppedAgents > 0
-          ? `${budget.stop.stoppedAgents} running agent(s) in ${budget.stop.step.replace(/_/g, ' ')} were stopped, and auto-advance is paused. `
-          : 'Nothing new launches, and auto-advance is paused. '}
-        Continuing raises the cap by another {usd(budget.configMaxUSD)} and relaunches the step.
-        <div style={{ marginTop: 4 }}>{line}</div>
-      </div>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <button className="wf-btn primary" disabled={advancing} onClick={() => onAdvance('budget_continue')}
-          title="Keep the same agents, advisor included: for instance after topping up usage credits">
-          Continue with the same agents
-        </button>
-        <button className="wf-btn secondary" disabled={advancing} onClick={() => onAdvance('budget_fallback')}
-          title="Every later launch in this run uses the fallback agent from the project's run_budget config, with no advisor">
-          Continue on {fbLabel}
-        </button>
-      </div>
+    <div style={{ marginBottom: 8, fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--muted)' }}>
+      <span title="API-equivalent estimate: tokens × API prices, for every agent this run launched. On a subscription it is not money spent: it counts toward the plan's limits, and only work past them draws on usage credits.">
+        run cost {usd(cost.costUSD)}{advisor}
+        {cost.unpriced > 0 ? ` · ${cost.unpriced} agent(s) not priced` : ''}
+      </span>
     </div>
   )
 }
@@ -423,9 +377,8 @@ export function WorkflowView({ allowedTypes, onSwitchFunction, autoAdvance: auto
   const [interview, setInterview] = useState<{ live: boolean; agentRunning: boolean } | null>(null)
   const [recoverable, setRecoverable] = useState<RecoverableAgent[]>([])
   const [limitBlocked, setLimitBlocked] = useState<LimitBlockedAgent[]>([])
-  // The run's cost against its cap, and the stop when it is reached
-  // (project-server lib/run-budget.js).
-  const [budget, setBudget] = useState<RunBudget | null>(null)
+  // What the run has cost so far (project-server lib/run-cost.js).
+  const [runCost, setRunCost] = useState<RunCost | null>(null)
   // project-state.md / ARCHITECTURE.md over their size limits (lib/doc-budget.js).
   const [docBudget, setDocBudget] = useState<{ file: string; bytes: number; limitBytes: number; holds: string }[]>([])
   const [recovering, setRecovering] = useState<string | null>(null)
@@ -549,7 +502,7 @@ export function WorkflowView({ allowedTypes, onSwitchFunction, autoAdvance: auto
     setNeedsAttention(data.needsAttention || null)
     setInterview(data.interview || null)
     setLimitBlocked(Array.isArray(data.limitBlocked) ? data.limitBlocked : [])
-    setBudget(data.budget || null)
+    setRunCost(data.runCost || null)
     setDocBudget(Array.isArray(data.docBudget) ? data.docBudget : [])
     // An agent can finish its work and end its turn without ever POSTing its
     // report — the workflow then waits on output that already exists in the
@@ -1619,7 +1572,7 @@ export function WorkflowView({ allowedTypes, onSwitchFunction, autoAdvance: auto
             opposite. Before this existed the idle watchdog called it "Stalled —
             no log activity for 15 minutes", which sent you hunting for a dead
             process while the agents sat alive at their prompts. */}
-        {budget && <RunBudgetBar budget={budget} advancing={!!advancing} onAdvance={advanceWorkflow} />}
+        {runCost && <RunCostLine cost={runCost} />}
         {limitBlocked.length > 0 && (
           <div style={{
             marginBottom: 12, padding: '10px 14px', borderRadius: 4,

@@ -484,15 +484,6 @@ function resolveStepLaunchSettings(stepKey, wf, cliConfig, groups) {
     ? w.developerCli
     : groupKey === 'review' && w.type === 'execution' ? w.reviewerCli : null;
 
-  // A run that passed its cost cap and was continued on the fallback agent
-  // (lib/run-budget.js) launches every later step on that agent, whatever the
-  // groups say, and without an advisor.
-  const fb = w.fallbackLaunch && typeof w.fallbackLaunch === 'object' ? normalizeGroupSlot(w.fallbackLaunch) : null;
-  if (fb && fb.cli) {
-    const fbModel = isModelCompatibleWithCli(fb.cli, fb.model) ? fb.model : null;
-    return { cli: fb.cli, model: fbModel, effort: fb.effort, advisor: null, group: groupKey, fallback: true, ...buildCliFlags(fb.cli, fbModel, fb.effort), advisorFlag: '' };
-  }
-
   const cli = legacyCli || slot.cli || cfg.default || 'claude';
   const rawModel = slot.model || cfg.default_model || null;
   const model = isModelCompatibleWithCli(cli, rawModel) ? rawModel : null;

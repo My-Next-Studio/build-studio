@@ -43,7 +43,7 @@ const { gitMergeNoFf, gitMergeSyncOrAbort, createMergeLock } = require('../git-m
 const mergeGateFix = require('../merge-gate-fix');
 const gateAck = require('../gate-ack');
 const claudeUsage = require('../claude-usage');
-const runBudget = require('../run-budget');
+const runCostLib = require('../run-cost');
 const { syncAgentSkillLinks } = require('../agent-skill-links');
 const { extractFixPlan, checkFeedbackContract, rejectionOutcome, MAX_REJECTIONS } = require('../plan-contract');
 const { assertInside } = require('../path-guard');
@@ -2227,13 +2227,6 @@ ${EFFICIENCY_INSTRUCTIONS}`,
     // Needed before the CLI probe below, which now checks the one CLI this
     // step resolves to rather than one per agent role.
     const resolvedStep = stepKey || wf.currentStep;
-    // A run stopped at its cost cap launches nothing until the owner chooses
-    // to continue (lib/run-budget.js).
-    if (wf.budgetStop) {
-      const why = `The run reached its cost cap ($${wf.budgetStop.costUSD} of $${wf.budgetStop.maxUSD}): continue or switch to the fallback agent first`;
-      console.warn(`[budget] refused to launch ${agents.length} agent(s) for ${resolvedStep}: ${why}`);
-      return agents.map(a => ({ ...a, status: 'error', error: why }));
-    }
     // No model in this line on purpose: each agent resolves its own CLI, model
     // and effort in the loop below (a step's agents can differ), and each is
     // logged with its provenance there. A single step-level model here was an
@@ -2443,11 +2436,7 @@ ${EFFICIENCY_INSTRUCTIONS}`,
       // One builder for all three CLIs — drops a model that doesn't fit the CLI
       // and an effort that isn't a plain token, so a mistyped step_models entry
       // can never reach a shell command line.
-      // A run continued on the fallback agent after its cost cap uses exactly
-      // that agent: no per-run, per-step or preset model on top of it.
-      const flags = launch.fallback
-        ? buildCliFlags(agentCli, launch.model, launch.effort)
-        : buildCliFlags(agentCli, modelShortName, effortLevel);
+      const flags = buildCliFlags(agentCli, modelShortName, effortLevel);
       const modelId = flags.model ? (MODEL_IDS[flags.model] || flags.model) : null;
       // The group's advisor (Claude Code only; lib/cli.js advisorFlag).
       // A project whose settings disable telemetry gets no advisor from Claude
@@ -2724,7 +2713,7 @@ ${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}codex exec resume${da
       // using opencode's own default model.
       agent.cli = agentCli;
       agent.model = agentCli === 'claude'
-        ? (launch.fallback ? flags.model : modelShortName)
+        ? modelShortName
         : agentCli === 'opencode'
           ? (opencodeModel ? `opencode:${opencodeModel}` : 'opencode')
           : 'codex';
@@ -2732,7 +2721,7 @@ ${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}codex exec resume${da
       // override), 'role' (Agents-tab slot), 'preset' (shipped default), or
       // 'default'. Recorded so the UI can explain a model that isn't the one
       // picked in the UI, rather than leaving it to be read as a bug.
-      agent.modelSource = launch.fallback ? 'fallback' : modelSource;
+      agent.modelSource = modelSource;
       agent.advisor = advisorArg ? launch.advisor : null;
       // The advisor the group asked for and why this agent runs without it.
       agent.advisorBlocked = advisorBlocked
@@ -3654,9 +3643,9 @@ ${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}codex exec resume${da
       runRoles: require('../run-roles').runRoleSummary(wf),
       limitBlocked: limitBlocked.length ? limitBlocked : null,
       maxReviewRounds: config.max_review_rounds || DEFAULT_MAX_REVIEW_ROUNDS,
-      // The run's cost against its cap (lib/run-budget.js). Running agents are
-      // as of the last budget check (once a minute), not this request.
-      budget: wf ? budgetView(wf) : null,
+      // What the run has cost so far (lib/run-cost.js). Running agents are as
+      // of the last live read (once a minute), not this request.
+      runCost: wf ? costView(wf) : null,
       // The kickoff interview's session is not a workflow agent, so its
       // liveness is reported here for the step card (lib/kickoff-interview.js).
       interview: wf && wf.currentStep === kickoffInterview.STEP
@@ -5496,26 +5485,8 @@ ${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}codex exec resume${da
       return res.json({ workflow: wf });
     }
 
-    // --- Leave a cost-cap stop (lib/run-budget.js) ---
-    // budget_continue keeps the same agents (after topping up usage credits,
-    // say); budget_fallback switches every later launch to the configured
-    // fallback agent. Either raises the cap by another max_usd, and the step
-    // the stop interrupted is relaunched as the Relaunch button would.
-    let relaunchAfterBudget = false;
-    if (action === 'budget_continue' || action === 'budget_fallback') {
-      const cfg = budgetCfg();
-      const cost = runBudget.runCost(wf, (a) => liveUsage(wf, a)).costUSD;
-      const r = runBudget.resume(wf, action, cfg, cost);
-      if (r.error) return res.status(400).json({ error: r.error });
-      console.log(`[budget] ${wf.id}: ${action}; cap now $${wf.budgetMaxUSD}${wf.fallbackLaunch ? `, fallback ${wf.fallbackLaunch.cli}/${wf.fallbackLaunch.model}/${wf.fallbackLaunch.effort}` : ''}`);
-      state.saveWorkflow(wf);
-      if (wf.autoAdvance) startAutoAdvanceTimer();
-      if (!r.relaunch) { broadcast('workflow-updated', {}); return res.json({ workflow: wf }); }
-      relaunchAfterBudget = true;
-    }
-
     // --- Relaunch: reset current step and re-enter it ---
-    if (action === 'relaunch' || relaunchAfterBudget) {
+    if (action === 'relaunch') {
       const step = wf.steps[wf.currentStep];
       if (!step) return res.status(400).json({ error: 'no step to relaunch' });
       console.log(`[workflow] Relaunching step=${wf.currentStep}`);
@@ -6051,10 +6022,10 @@ Fix only the issues raised. Commit your changes.`,
    * `logsPath/<window>-<wf.id>.log` all along, and GET /workflow/log falls back
    * to that file once the window is gone.
    */
-  // ── Run cost cap (lib/run-budget.js) ──────────────────────────────────────
-  // Checked once a minute, with running agents read live from their own usage
-  // records, so one runaway agent cannot run far past the cap before it ends.
-  const budgetCfg = () => runBudget.budgetConfig(config);
+  // ── Run cost (lib/run-cost.js) ────────────────────────────────────────────
+  // Read once a minute, with running agents read live from their own usage
+  // records, for the hub's run-cost line and running-agent line (cost and
+  // advisor calls so far). Display only: nothing stops a run on cost.
   const agentLiveKey = (a) => `${a.window || a.role}|${a.startedAt || ''}`;
   let lastLiveUsage = { wfId: null, at: null, byAgent: new Map() };
 
@@ -6074,40 +6045,26 @@ Fix only the issues raised. Commit your changes.`,
     }
   }
 
-  /** The run's cost against its cap, for GET /workflow and the hub. */
-  function budgetView(wf) {
-    const cfg = budgetCfg();
+  /** What the run has cost so far, for GET /workflow and the hub. */
+  function costView(wf) {
     const cached = lastLiveUsage.wfId === wf.id ? lastLiveUsage.byAgent : new Map();
-    const cost = runBudget.runCost(wf, (a) => cached.get(agentLiveKey(a)) || null);
-    return {
-      ...cost,
-      maxUSD: runBudget.capFor(wf, cfg),
-      configMaxUSD: cfg.max_usd,
-      fallback: cfg.fallback,
-      stop: wf.budgetStop || null,
-      fallbackActive: !!wf.fallbackLaunch,
-      events: wf.budgetEvents || [],
-    };
+    return runCostLib.runCost(wf, (a) => cached.get(agentLiveKey(a)) || null);
   }
 
-  // The live read also feeds the hub's running-agent line (advisor calls so
-  // far), so it runs whether or not a cap is set; only the stop needs one.
-  function budgetTick() {
+  function liveUsageTick() {
     const wf = state.loadWorkflow();
-    if (!wf || wf.currentStep === 'completed' || wf.budgetStop) return;
+    if (!wf || wf.currentStep === 'completed') return;
     const byAgent = new Map();
-    const cost = runBudget.runCost(wf, (a) => {
+    for (const a of runCostLib.currentAgents(wf)) {
+      if (a.status !== 'running') continue;
       const u = liveUsage(wf, a);
       if (u) byAgent.set(agentLiveKey(a), u);
-      return u;
-    });
+    }
     lastLiveUsage = { wfId: wf.id, at: new Date().toISOString(), byAgent };
-    const cfg = budgetCfg();
-    if (cfg.max_usd > 0 && runBudget.shouldStop(wf, cost.costUSD, cfg)) stopForBudget(wf, cost);
   }
 
   /**
-   * Running agents' usage as of the last budget check, for the hub: cost so far
+   * Running agents' usage as of the last live read, for the hub: cost so far
    * and advisor calls so far. In the response only, never saved: the finished
    * agent's tokenUsage is the record.
    */
@@ -6125,35 +6082,10 @@ Fix only the issues raised. Commit your changes.`,
     }
   }
 
-  // Stop everything the run is doing: running agents are closed (keeping the
-  // usage they reached), auto-advance pauses, and launches are refused until
-  // the owner continues or switches to the fallback agent.
-  function stopForBudget(wf, cost) {
-    const cap = runBudget.capFor(wf, budgetCfg());
-    const now = new Date().toISOString();
-    let stopped = 0;
-    for (const a of runBudget.currentAgents(wf)) {
-      if (a.status !== 'running') continue;
-      if (!a.tokenUsage) a.tokenUsage = liveUsage(wf, a);
-      try { if (wf.sessionName && a.window) tmuxOps.killWindowAndChildren(`${wf.sessionName}:${a.window}`); } catch (_) {}
-      a.status = 'error';
-      a.error = `Stopped: the run reached its cost cap ($${cost.costUSD} of $${cap})`;
-      a.completedAt = now;
-      a.reaped = true;
-      stopped += 1;
-    }
-    wf.budgetStop = { at: now, costUSD: cost.costUSD, maxUSD: cap, step: wf.currentStep, stoppedAgents: stopped, autoAdvanceWas: !!wf.autoAdvance };
-    wf.autoAdvance = false;
-    stopAutoAdvanceTimer();
-    state.saveWorkflow(wf);
-    broadcast('workflow-updated', {});
-    console.warn(`[budget] ${wf.id}: cost $${cost.costUSD} reached the cap $${cap}; stopped ${stopped} agent(s), auto-advance paused`);
-  }
-
-  const budgetTimer = setInterval(() => {
-    try { budgetTick(); } catch (e) { console.error('[budget] tick error:', e.message); }
+  const liveUsageTimer = setInterval(() => {
+    try { liveUsageTick(); } catch (e) { console.error('[run-cost] tick error:', e.message); }
   }, 60 * 1000);
-  if (budgetTimer.unref) budgetTimer.unref();
+  if (liveUsageTimer.unref) liveUsageTimer.unref();
 
   function reapAgentWindow(wf, agent) {
     if (config.reap_finished_agents === false) return;
@@ -11483,8 +11415,8 @@ ${FIX_EXECUTION_EFFICIENCY_INSTRUCTIONS}${STRUCTURED_FEEDBACK_INSTRUCTIONS}`,
   // For reconcile tracks (lib/api/reconcile.js), which run their agents beside
   // the workflow slot: the same launcher, reporting to the track's endpoint.
   router.launchAgents = launchWorkflowAgents;
-  // The minute's cost-cap check, run on demand (tests; lib/run-budget.js).
-  router.budgetTick = budgetTick;
+  // The minute's live usage read, run on demand (tests; lib/run-cost.js).
+  router.liveUsageTick = liveUsageTick;
 
   return router;
 }

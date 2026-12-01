@@ -463,44 +463,36 @@ test('full chain: accepting the findings at the cap gives the next review loop a
   } finally { await srv.close(); repo.clean(); }
 });
 
-// The run cost cap (lib/run-budget.js): past the cap the run stops, refuses
-// launches, and continues only on the owner's choice, either on the same
-// agents with a raised cap, or on the fallback agent.
-async function atReviewOverBudget(srv, { costUSD = 120, autoAdvance = true } = {}) {
-  await srv.post('/api/workflow/start', { type: 'execution', input: 'LS-002', preset: 'full' });
-  const wf = srv.state.loadWorkflow();
-  wf.currentStep = 'code_review';
-  wf.autoAdvance = autoAdvance;
-  wf.steps.task_execution = { status: 'completed', agents: [{ role: 'Fullstack Dev', window: 'build', status: 'done', startedAt: '2026-11-26T08:00:00Z', tokenUsage: { costUSD, advisor: { calls: 3, costUSD: 20 } } }] };
-  wf.steps.code_review = { status: 'running', agents: [{ role: 'Code Reviewer', window: 'code-review', status: 'running', cli: 'codex', startedAt: '2026-11-26T09:00:00Z' }] };
-  srv.state.saveWorkflow(wf);
-}
-
-test('cost cap: past the cap the run stops, pauses auto-advance and refuses launches', async () => {
+// The run's cost is shown, never acted on (lib/run-cost.js). A cost cap used
+// to stop runs at $100, killing agents mid-task; removed 2026-12-01.
+test('run cost: a run far past $100 keeps its agents and still launches', async () => {
   const repo = makeFixtureRepo();
   const srv = await mountRouter(repo.root);
   try {
-    await atReviewOverBudget(srv);
-    srv.router.budgetTick();
+    await srv.post('/api/workflow/start', { type: 'execution', input: 'LS-002', preset: 'full' });
     const wf = srv.state.loadWorkflow();
-    assert.equal(wf.budgetStop.costUSD, 120);
-    assert.equal(wf.budgetStop.maxUSD, 100);
-    assert.equal(wf.budgetStop.stoppedAgents, 1);
-    assert.equal(wf.autoAdvance, false);
-    assert.equal(wf.steps.code_review.agents[0].status, 'error');
-    assert.match(wf.steps.code_review.agents[0].error, /cost cap/);
-    const launched = srv.router.launchAgents(wf, [{ role: 'QA', window: 'qa', instruction: 'x' }]);
-    assert.match(launched[0].error, /cost cap/);
+    wf.currentStep = 'code_review';
+    wf.autoAdvance = true;
+    wf.steps.task_execution = { status: 'completed', agents: [{ role: 'Fullstack Dev', window: 'build', status: 'done', startedAt: '2026-11-26T08:00:00Z', tokenUsage: { costUSD: 420, advisor: { calls: 3, costUSD: 20 } } }] };
+    wf.steps.code_review = { status: 'running', agents: [{ role: 'Code Reviewer', window: 'code-review', status: 'running', cli: 'codex', startedAt: '2026-11-26T09:00:00Z' }] };
+    srv.state.saveWorkflow(wf);
+    srv.router.liveUsageTick();
+    const after = srv.state.loadWorkflow();
+    assert.equal(after.steps.code_review.agents[0].status, 'running');
+    assert.equal(after.autoAdvance, true);
+    assert.equal(after.budgetStop, undefined);
+    const launched = srv.router.launchAgents(after, [{ role: 'QA', window: 'qa', instruction: 'x' }]);
+    assert.doesNotMatch(String(launched[0].error || ''), /cost cap/);
     const view = await srv.get('/api/workflow');
-    assert.equal(view.body.budget.costUSD, 120);
-    assert.equal(view.body.budget.advisorCalls, 3);
-    assert.ok(view.body.budget.stop);
+    assert.equal(view.body.runCost.costUSD, 420);
+    assert.equal(view.body.runCost.advisorCalls, 3);
+    assert.equal(view.body.budget, undefined);
   } finally { await srv.close(); repo.clean(); }
 });
 
-// The hub's running-agent line: advisor calls so far, from the budget check's
+// The hub's running-agent line: advisor calls so far, from the minute's
 // live read of the agent's transcript. Shown in GET /workflow, never saved.
-test('a running agent shows its advisor calls so far, as of the last budget check', async () => {
+test('a running agent shows its advisor calls so far, as of the last live read', async () => {
   const repo = makeFixtureRepo();
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-home-'));
   const oldHome = process.env.HOME;
@@ -537,7 +529,7 @@ test('a running agent shows its advisor calls so far, as of the last budget chec
     const before = await srv.get('/api/workflow');
     assert.equal(before.body.workflow.steps.task_execution.agents[0].live, undefined);
 
-    srv.router.budgetTick();
+    srv.router.liveUsageTick();
     const view = await srv.get('/api/workflow');
     const live = view.body.workflow.steps.task_execution.agents[0].live;
     assert.equal(live.advisorCalls, 1);
@@ -551,33 +543,3 @@ test('a running agent shows its advisor calls so far, as of the last budget chec
   }
 });
 
-test('cost cap: continue raises the cap; fallback also moves later launches to the fallback agent', async () => {
-  const repo = makeFixtureRepo();
-  const srv = await mountRouter(repo.root);
-  try {
-    await atReviewOverBudget(srv, { autoAdvance: false });
-    srv.router.budgetTick();
-    const cont = await srv.post('/api/workflow/advance', { action: 'budget_continue' });
-    assert.equal(cont.status, 200, JSON.stringify(cont.body));
-    let wf = srv.state.loadWorkflow();
-    assert.equal(wf.budgetStop, undefined);
-    assert.equal(wf.budgetMaxUSD, 220);
-    assert.equal(wf.fallbackLaunch, undefined);
-
-    // Over the raised cap: stop again, then continue on the fallback agent.
-    wf.steps.task_execution.agents[0].tokenUsage.costUSD = 230;
-    wf.steps.code_review = { status: 'running', agents: [{ role: 'Code Reviewer', window: 'code-review-2', status: 'running', cli: 'codex', startedAt: '2026-11-26T10:00:00Z' }] };
-    srv.state.saveWorkflow(wf);
-    srv.router.budgetTick();
-    assert.equal(srv.state.loadWorkflow().budgetStop.maxUSD, 220);
-    const fb = await srv.post('/api/workflow/advance', { action: 'budget_fallback' });
-    assert.equal(fb.status, 200, JSON.stringify(fb.body));
-    wf = srv.state.loadWorkflow();
-    assert.deepEqual(wf.fallbackLaunch, { cli: 'claude', model: 'claude-opus-5-5', effort: 'medium' });
-    assert.equal(wf.budgetMaxUSD, 330);
-    assert.deepEqual(wf.budgetEvents.map(e => e.action), ['budget_continue', 'budget_fallback']);
-    // Not stopped any more: a second continue is refused.
-    const again = await srv.post('/api/workflow/advance', { action: 'budget_continue' });
-    assert.equal(again.status, 400);
-  } finally { await srv.close(); repo.clean(); }
-});
