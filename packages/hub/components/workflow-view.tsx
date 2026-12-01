@@ -98,9 +98,12 @@ function AgentLaunchLine({ agent }: { agent: WorkflowAgent }) {
 interface NeedsAttention {
   reason: 'completed_not_finished' | 'review_cap_reached' | 'dead_step' | 'blocked' | 'human_gate'
     | 'auth_blocked' | 'finished_not_reported' | 'agent_waiting' | 'awaiting_decision' | 'gate_blocked' | 'owner_action'
+    | 'awaiting_owner'
   step: string | null
   /** tmux window of the agent concerned, when there is one. */
   window?: string
+  /** awaiting_owner: the review's questions for the owner, one per entry. */
+  questions?: string[]
   title: string
   detail: string
   action: string
@@ -659,7 +662,9 @@ export function WorkflowView({ allowedTypes, onSwitchFunction, autoAdvance: auto
     // A check that could not run, with nothing else to act on, waits for the
     // owner. The server decides that (needs-attention) and its tick holds too,
     // so the two auto-advance copies cannot disagree about it.
-    if (needsAttention?.reason === 'gate_blocked' && needsAttention.step === wf.currentStep) return
+    // Likewise a review whose open findings are questions for the owner.
+    if ((needsAttention?.reason === 'gate_blocked' || needsAttention?.reason === 'awaiting_owner')
+      && needsAttention.step === wf.currentStep) return
 
     // Don't auto-advance blocked steps (e.g. validation failure in planning)
     if (step.status === 'blocked') return
@@ -1653,7 +1658,32 @@ export function WorkflowView({ allowedTypes, onSwitchFunction, autoAdvance: auto
             gate, the round cap, or a finished run still holding the slot — because
             the server derives them all into one answer rather than each consumer
             re-assembling it from a different subset. */}
-        {needsAttention && (
+        {needsAttention && needsAttention.reason === 'awaiting_owner' && (
+          /* A question for the owner is the one halt only the owner's answer
+             clears, so it gets its own colour and the questions themselves,
+             not the warning orange shared with failures. */
+          <div style={{
+            marginBottom: 12, padding: '12px 14px', borderRadius: 4,
+            background: 'color-mix(in srgb, var(--accent2) 14%, transparent)',
+            border: '2px solid var(--accent2)',
+            fontFamily: 'var(--mono)', fontSize: 12, color: 'var(--text)',
+          }}>
+            <div style={{
+              fontSize: 10, fontWeight: 700, textTransform: 'uppercase',
+              letterSpacing: '0.1em', color: 'var(--accent2)', marginBottom: 6,
+            }}>
+              ? Waiting on you
+            </div>
+            <b>{needsAttention.title}</b>
+            <ol style={{ margin: '8px 0', paddingLeft: 20 }}>
+              {(needsAttention.questions || []).map((q, i) => (
+                <li key={i} style={{ marginBottom: 4, fontWeight: 600 }}>{q}</li>
+              ))}
+            </ol>
+            <span style={{ color: 'var(--muted)' }}>{needsAttention.action}</span>
+          </div>
+        )}
+        {needsAttention && needsAttention.reason !== 'awaiting_owner' && (
           <div style={{
             marginBottom: 12, padding: '10px 14px', borderRadius: 4,
             background: 'color-mix(in srgb, var(--orange) 13%, transparent)',

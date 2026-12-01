@@ -39,6 +39,9 @@ const HUMAN_GATE_ACTIONS = {
   owner_checks: 'Read the list on the Workflow tab, then click Done, Save for later (it goes to the Queue tab) or Skip.',
 };
 
+/** Review steps whose round can stop on a question for the owner (awaiting-owner.js). */
+const OWNER_QUESTION_STEPS = ['reviewing', 'code_review', 'qa_validation', 'ac_verification', 'security_audit', 'final_review'];
+
 function currentStepOf(wf) {
   if (!wf || !wf.currentStep || !wf.steps) return null;
   return wf.steps[wf.currentStep] || null;
@@ -147,6 +150,29 @@ function deriveNeedsAttention(wf) {
   }
 
   if (step) {
+    // 2c. A finished review round whose open findings are all questions only the
+    //     owner can answer (awaiting-owner.js). Ahead of rule 3: the auto-advance
+    //     hold stashes its own autoAdvanceError, which would read as a dead step.
+    if (OWNER_QUESTION_STEPS.includes(stepKey) && step.status !== 'completed') {
+      const agents = agentsOfStep(wf, stepKey, step);
+      const finished = agents.length > 0 && agents.every((a) => a.status === 'done' || a.status === 'error');
+      const items = finished
+        && require('./awaiting-owner').roundHoldsForOwner(agents.map((a) => a.feedback || ''), require('./gate-blocked').blockingCount);
+      if (items) {
+        const prd = stepKey === 'reviewing';
+        return {
+          reason: 'awaiting_owner',
+          step: stepKey,
+          questions: items,
+          title: items.length === 1 ? 'A question for you from the review' : `${items.length} questions for you from the review`,
+          detail: `${prd ? 'The PRD review' : `${stepKey}`} cannot go on until you answer. Nothing else is open for ${prd ? 'the PM' : 'a developer'}.\n\n${items.map((q) => `• ${q}`).join('\n')}`,
+          action: prd
+            ? 'Write your answer in the notes and click Send to PM: the PM records your decision in the PRD and the next round checks it. Or approve to move on with the question open.'
+            : 'Act on it, then send it back with notes, relaunch the step, or approve.',
+        };
+      }
+    }
+
     // 3. Every agent died with no output, or a gate rejected the step past the
     //    retry ceiling. Both stash the explanation in the same place.
     if (step.autoAdvanceError) {

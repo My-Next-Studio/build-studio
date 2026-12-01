@@ -74,6 +74,37 @@ function holdsForOwner(feedback, blockingCount) {
   return items;
 }
 
+/**
+ * The same question for a round of several reports, such as the six reviewers
+ * of a PRD. Joining them and asking holdsForOwner does not work: one reviewer's
+ * `**Approved:** yes` would cancel another's hold. The round waits on the owner
+ * when no report counts a blocking defect and at least one report that is not
+ * approved names something awaiting the owner.
+ *
+ * @param {string[]} feedbacks one report per agent
+ * @param {(feedback: string) => number} blockingCount
+ * @returns {string[] | null} the items, once each, or null when the round does not hold
+ */
+function roundHoldsForOwner(feedbacks, blockingCount) {
+  const reports = (feedbacks || []).filter(Boolean);
+  if (reports.some((fb) => blockingCount(fb) > 0)) return null;
+  const items = [];
+  for (const fb of reports) {
+    if (/\*\*Approved:\*\*\s*yes\b/i.test(fb)) continue;
+    for (const item of parseAwaitingOwner(fb)) if (!items.includes(item)) items.push(item);
+  }
+  return items.length ? items : null;
+}
+
+/** Every item a round's reports leave awaiting the owner, once each, held or not. */
+function roundOwnerItems(feedbacks) {
+  const items = [];
+  for (const fb of (feedbacks || []).filter(Boolean)) {
+    for (const item of parseAwaitingOwner(fb)) if (!items.includes(item)) items.push(item);
+  }
+  return items;
+}
+
 // `### Owner checks` (or the AC verifier's older `### Owner action items`):
 // bullets until the next heading.
 const CHECKS_HEADING = /^#{2,4}\s+Owner (?:checks|action items)[ \t]*$/i;
@@ -116,6 +147,41 @@ function fixNoteForOwnerItems(items) {
     + 'fake the approval they wait on. Fix only the blocking findings above.';
 }
 
+/**
+ * Appended to a PM revision round when the review asked the owner something.
+ * The PM cannot answer for the owner, but the owner's notes may have.
+ */
+function pmNoteForOwnerItems(items) {
+  return '\n\n## Questions for the project owner\n\n'
+    + 'The review is waiting on the owner for:\n'
+    + items.map((item) => `- ${item}`).join('\n')
+    + '\n\nIf the notes from the user below answer one, record the decision and today\'s date '
+    + 'where the PRD keeps it and apply it everywhere it matters. Otherwise leave it open: do not '
+    + 'choose for the owner, and do not reword the question to look like progress.';
+}
+
+/**
+ * The PRD review's version of the hold. A PRD routes some questions to the
+ * project owner as Open Questions; a reviewer who counted one as BLOCKING sent
+ * it to the PM, who cannot decide it, and the next round found it NOT CLOSED.
+ * One PRD went eight rounds on a single such question, six reviewers a round,
+ * the PM rewording "pending" each time (phoclub PHO-022, 2026-11-30).
+ */
+const PRD_REVIEW_OWNER_RULE = `
+
+## QUESTIONS ONLY THE PROJECT OWNER CAN ANSWER
+
+When a finding can only be closed by a product decision the PRD leaves to the project owner (an
+open question addressed to the owner, a choice between options, whether to spend money), the PM
+cannot close it and another revision round will not either. Do NOT count it in \`**Blocking:**\`
+and do not re-raise it as NOT CLOSED. Instead write, on its own line:
+
+\`**Awaiting owner:** <the question, the options, and what the answer unblocks>\`
+
+Keep \`**Approved:** no\` while it is open: the run then stops and asks the owner. Once the PRD
+records the owner's decision, judge only whether it is applied correctly. Anything the PM could
+settle from the inputs is not an owner question: report it as usual.`;
+
 /** The instruction block: owner checks (never blocking) and the narrow hold. */
 const AWAITING_OWNER_INSTRUCTIONS = `
 
@@ -145,4 +211,8 @@ If an agent could do it (run a check, reproduce a result, capture a
 screenshot, write the missing code or document), it is neither: do it, or
 report it as a blocking finding. If nothing is left for the owner, OMIT both.`;
 
-module.exports = { parseAwaitingOwner, holdsForOwner, parseOwnerChecks, mergeOwnerChecks, fixNoteForOwnerItems, AWAITING_OWNER_INSTRUCTIONS, MARKER };
+module.exports = {
+  parseAwaitingOwner, holdsForOwner, roundHoldsForOwner, roundOwnerItems,
+  parseOwnerChecks, mergeOwnerChecks, fixNoteForOwnerItems, pmNoteForOwnerItems,
+  AWAITING_OWNER_INSTRUCTIONS, PRD_REVIEW_OWNER_RULE, MARKER,
+};

@@ -375,3 +375,45 @@ test('the interview banner names the interview\'s own buttons, not Approve', () 
   const demo = deriveNeedsAttention({ type: 'execution', currentStep: 'demo_review', steps: { demo_review: { status: 'pending', agents: [] } } });
   assert.match(demo.action, /Approve or skip/);
 });
+
+// --- A review round waiting on the owner's answer ---
+
+const OWNER_Q = '**Approved:** no\n**Blocking:** 0  |  **Medium:** 0  |  **Low:** 0\n**Awaiting owner:** OQ-1: Member, Admin or co-Owner?';
+const CLEAN = '**Approved:** yes\n**Blocking:** 0  |  **Medium:** 0  |  **Low:** 0';
+
+test('a PRD review held on a question names the question, not a dead step', () => {
+  // The auto-advance hold stashes autoAdvanceError; that must not read as
+  // "reviewing cannot advance".
+  const wf = { type: 'review', currentStep: 'reviewing', steps: { reviewing: {
+    status: 'running',
+    autoAdvanceError: 'reviewing is waiting on you, not on a developer: OQ-1',
+    agents: [
+      { role: 'UX', status: 'done', feedback: CLEAN },
+      { role: 'Architect', status: 'done', feedback: OWNER_Q },
+    ],
+  } } };
+  const n = deriveNeedsAttention(wf);
+  assert.equal(n.reason, 'awaiting_owner');
+  assert.equal(n.step, 'reviewing');
+  assert.deepEqual(n.questions, ['OQ-1: Member, Admin or co-Owner?']);
+  assert.match(n.title, /question for you/);
+  assert.match(n.action, /Send to PM/);
+});
+
+test('no owner question while reviewers are still running', () => {
+  const wf = { type: 'review', currentStep: 'reviewing', steps: { reviewing: { status: 'running', agents: [
+    { role: 'UX', status: 'running', feedback: null },
+    { role: 'Architect', status: 'done', feedback: OWNER_Q },
+  ] } } };
+  const n = deriveNeedsAttention(wf);
+  assert.ok(!n || n.reason !== 'awaiting_owner');
+});
+
+test('a question beside a blocking defect is not a hold', () => {
+  const wf = { type: 'review', currentStep: 'reviewing', steps: { reviewing: { status: 'running', agents: [
+    { role: 'Architect', status: 'done', feedback: OWNER_Q },
+    { role: 'Security', status: 'done', feedback: '**Approved:** no\n**Blocking:** 1' },
+  ] } } };
+  const n = deriveNeedsAttention(wf);
+  assert.ok(!n || n.reason !== 'awaiting_owner');
+});

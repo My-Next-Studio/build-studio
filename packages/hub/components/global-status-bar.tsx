@@ -13,6 +13,8 @@ interface WorkflowInfo {
   currentStep: string | null
   round: number
   waitingForInput: boolean
+  /** Held on a question only the owner can answer (needs-attention awaiting_owner). */
+  ownerQuestion?: boolean
   progress: { done: number; total: number }
 }
 
@@ -183,6 +185,18 @@ export function GlobalStatusBar() {
             <span style={{ color: isCurrent ? 'var(--text)' : 'var(--text-dim)', fontWeight: isCurrent ? 600 : 500 }}>
               {s.name}
             </span>
+
+            {wf?.ownerQuestion && (
+              <span
+                title="The review has a question for you"
+                style={{
+                  padding: '0 5px', borderRadius: 3, fontSize: 9, fontWeight: 700,
+                  background: 'var(--accent2)', color: 'var(--text)',
+                }}
+              >
+                ?
+              </span>
+            )}
 
             {wf && (
               <>

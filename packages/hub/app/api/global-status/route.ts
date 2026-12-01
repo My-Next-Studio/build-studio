@@ -37,6 +37,8 @@ interface ProjectStatus {
     currentStep: string
     round: number
     waitingForInput: boolean
+    /** The run is held on a question only the owner can answer. */
+    ownerQuestion: boolean
     progress: { done: number; total: number }
   } | null
   // CI state and alert counts ride along with the workflow poll so the tab
@@ -143,6 +145,7 @@ export async function GET() {
             currentStep,
             round: (wf.round || 1) as number,
             waitingForInput,
+            ownerQuestion: (wfData?.needsAttention as { reason?: string } | null | undefined)?.reason === 'awaiting_owner',
             progress: { done, total },
           },
           ci,

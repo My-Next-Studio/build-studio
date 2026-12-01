@@ -71,3 +71,53 @@ test('owner checks: bullets under the heading (or the older Owner action items),
   assert.equal(list[2].step, 'ac_verification');
   assert.deepEqual(parseOwnerChecks('### Owner checks\n- None'), []);
 });
+
+// --- A round of several reviewers (the PRD review) ---
+
+const { roundHoldsForOwner, roundOwnerItems, pmNoteForOwnerItems, PRD_REVIEW_OWNER_RULE } = require('./awaiting-owner');
+
+const APPROVED = '**Approved:** yes\n**Blocking:** 0  |  **Medium:** 0  |  **Low:** 0';
+const ARCHITECT_ASKS = [
+  '**Approved:** no',
+  '**Blocking:** 0  |  **Medium:** 0  |  **Low:** 0',
+  '**Awaiting owner:** OQ-1: which role does the operator keep after handover (Member, Admin or co-Owner)? Sets AC-5 and AC-7.',
+].join('\n');
+
+test('five approving reviewers do not cancel the sixth one\'s question', () => {
+  // phoclub PHO-022, 2026-11-30: five approved, Architect waited on OQ-1 for
+  // eight rounds. Joined into one report, the approvals hid the question.
+  const round = [APPROVED, APPROVED, APPROVED, ARCHITECT_ASKS, APPROVED, APPROVED];
+  assert.equal(holdsForOwner(round.join('\n\n'), blockingCount), null);
+  assert.deepEqual(roundHoldsForOwner(round, blockingCount), [
+    'OQ-1: which role does the operator keep after handover (Member, Admin or co-Owner)? Sets AC-5 and AC-7.',
+  ]);
+});
+
+test('a blocking defect anywhere in the round goes to the PM, not a hold', () => {
+  const defect = '**Approved:** no\n**Blocking:** 1  |  **Medium:** 0  |  **Low:** 0';
+  assert.equal(roundHoldsForOwner([ARCHITECT_ASKS, defect], blockingCount), null);
+  // ...but the question still rides along to the PM.
+  assert.equal(roundOwnerItems([ARCHITECT_ASKS, defect]).length, 1);
+});
+
+test('a clean round, or a question from an approving reviewer, does not hold', () => {
+  assert.equal(roundHoldsForOwner([APPROVED, APPROVED], blockingCount), null);
+  const approvedButAsks = `${APPROVED}\n**Awaiting owner:** pick a colour`;
+  assert.equal(roundHoldsForOwner([approvedButAsks, APPROVED], blockingCount), null);
+});
+
+test('the same question from two reviewers is asked once', () => {
+  assert.equal(roundHoldsForOwner([ARCHITECT_ASKS, ARCHITECT_ASKS], blockingCount).length, 1);
+});
+
+test('the PM is told to apply the owner\'s answer, and never to choose for the owner', () => {
+  const note = pmNoteForOwnerItems(['OQ-1: which role?']);
+  assert.match(note, /OQ-1: which role\?/);
+  assert.match(note, /notes from the user/);
+  assert.match(note, /do not\s+choose for the owner/);
+});
+
+test('PRD reviewers are told to mark owner questions instead of counting them as blocking', () => {
+  assert.match(PRD_REVIEW_OWNER_RULE, /\*\*Awaiting owner:\*\*/);
+  assert.match(PRD_REVIEW_OWNER_RULE, /Do NOT count it in `\*\*Blocking:\*\*`/);
+});

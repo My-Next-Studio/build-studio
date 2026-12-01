@@ -21,6 +21,57 @@ that move underneath you without your having edited anything.
 
 ---
 
+## 2026-11-30 — A PRD review stops and asks you when only your answer can close it
+
+### Changed
+
+- **A PRD review no longer loops on a question only you can answer.** PRD
+  reviewers now mark a decision the PRD leaves to the project owner (an open
+  question, a choice between options) as `**Awaiting owner:**` instead of
+  counting it as blocking. A round whose only open items are such questions
+  stops and waits for you; it used to send them to the PM, who cannot decide
+  them, round after round until the cap. One review ran eight extra rounds of
+  six reviewers on a single owner question.
+- **The PM's revision round is told about your questions.** It applies your
+  answer when your notes give one, and otherwise leaves the question open
+  instead of rewording it as progress.
+
+### Added
+
+- **Questions for you are highlighted.** The Workflow tab shows them in a
+  violet "Waiting on you" panel listing each question, separate from the orange
+  warnings for failures, and the project's tab in the top bar carries a `?`.
+  Answer in the notes and click **Send to PM**.
+
+### Fixed
+
+- **A held review step read as "cannot advance".** When auto-advance held a
+  review for the owner, the banner described it as a dead step. It now names
+  the questions. Holds are also judged per reviewer, so one approving reviewer
+  no longer hides another's question.
+
+### Upgrade steps
+
+**In Build Studio** — rebuild the hub and run the full inject, then restart
+the app (project-servers restart with it):
+
+```bash
+cd packages/hub && npx next build
+cd packages/desktop && node inject-resources.js
+```
+
+**In each managed project** — nothing to do. A review already running picks up
+the new reviewer instruction at its next round.
+
+### Notes for forks
+
+- `needsAttention` has a new reason, `awaiting_owner`, with a `questions`
+  array. It is derived ahead of the dead-step rule because the auto-advance
+  hold writes `autoAdvanceError`.
+- The hold for a multi-reviewer round must be judged per report
+  (`roundHoldsForOwner`); joining the reports lets any `**Approved:** yes`
+  cancel the hold.
+
 ## 2026-11-28 — The advisor counts toward the plan; the scorecard writes each run once
 
 ### Fixed
