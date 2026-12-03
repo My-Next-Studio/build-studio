@@ -208,6 +208,38 @@ test('run log: a failed check\'s own log opens, scoped to the files that run lis
   });
 });
 
+test('run log: a side carried from an earlier run opens its log from the run that wrote it', async () => {
+  const { n, root } = setup();
+  const first = '2026-12-02T23-30-00-000Z';
+  const rerun = '2026-12-03T08-00-00-000Z';
+  const recorded = '2026-12-03T09-00-00-000Z';
+  const runsDir = path.join(root, 'tmp', 'nightly-e2e', 'runs');
+  const webLog = path.join(runsDir, first, 'web', 'unit.log');
+  const check = 'unit (exit 1)';
+  const web = { runId: first, status: 'failed', failedChecks: [check], failedLogs: { [check]: webLog }, logs: [webLog, 'web/rel.log'] };
+  writeRun(root, first, { head: 'a', passed: 0, failed: 1, flaky: 0, sides: { web, ios: { runId: first, status: 'passed', logs: [] } } });
+  // A single-side iOS rerun, and a watchdog record, both carry the web side with its own runId.
+  writeRun(root, rerun, { head: 'b', passed: 1, failed: 0, flaky: 0, sides: { web, ios: { runId: rerun, status: 'passed', logs: [] } } });
+  writeRun(root, recorded, { error: 'web: missed', sides: { web, ios: { runId: rerun, status: 'passed', logs: [] } } });
+  fs.mkdirSync(path.dirname(webLog), { recursive: true });
+  fs.writeFileSync(webLog, 'FAIL web/src/foo.test.ts\n');
+  fs.writeFileSync(path.join(runsDir, first, 'web', 'rel.log'), 'relative web output');
+  // A forged carried entry: listed by the newer run, claimed for the first run, which never listed it.
+  const forged = path.join(runsDir, first, 'web', 'forged.log');
+  fs.writeFileSync(forged, 'not listed by its run');
+  writeRun(root, '2026-12-03T10-00-00-000Z', { head: 'c', passed: 0, failed: 1, flaky: 0, sides: { web: { ...web, logs: [forged] } } });
+  const q = (id, file) => `/ops/nightly/runs/${id}/log?file=${encodeURIComponent(file)}`;
+  await withServer(n, async (call) => {
+    for (const id of [first, rerun, recorded]) {
+      const opened = await call('GET', q(id, webLog));
+      assert.equal(opened.status, 200, `run ${id} opens the carried web log`);
+      assert.match(opened.body.tail, /FAIL web\/src\/foo\.test\.ts/);
+      assert.equal((await call('GET', q(id, 'web/rel.log'))).body.tail, 'relative web output', `relative log resolves in the owning run (${id})`);
+    }
+    assert.equal((await call('GET', q('2026-12-03T10-00-00-000Z', forged))).status, 404, 'the owning run must list the log itself');
+  });
+});
+
 test('brief and alerts follow the latest finished run', async () => {
   const { n, root } = setup();
   writeRun(root, '2026-11-18T02-30-00-000Z', { head: 'a', passed: 3, failed: 0, flaky: 0 });

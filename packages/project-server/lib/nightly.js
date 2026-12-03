@@ -319,31 +319,49 @@ function logTail(file, lines = 60) {
   }
 }
 
-/**
- * A log a run lists for one of its sides (`sides[*].logs`, or `sides[*].failedLogs`, which names the
- * log each failed check wrote), resolved inside that run's own directory; otherwise null. Only files
- * the run itself lists, and only within runs/<id>, are ever served.
- */
-function runLogFile(statusDir, run, requested) {
-  if (typeof requested !== 'string' || !requested || !run) return null;
+/** Every log a side lists: `logs`, and `failedLogs` (the log each failed check wrote). */
+function sideLogs(side) {
   const listed = new Set();
-  const sides = (run.summary && run.summary.sides) || {};
-  for (const side of Object.values(sides)) {
-    if (!side || typeof side !== 'object') continue;
-    for (const f of Array.isArray(side.logs) ? side.logs : []) if (typeof f === 'string') listed.add(f);
-    for (const f of Object.values(side.failedLogs || {})) if (typeof f === 'string') listed.add(f);
-  }
-  if (!listed.has(requested)) return null;
-  const runDir = path.join(statusDir, 'runs', run.id);
-  let real;
-  let base;
+  if (!side || typeof side !== 'object') return listed;
+  for (const f of Array.isArray(side.logs) ? side.logs : []) if (typeof f === 'string') listed.add(f);
+  for (const f of Object.values(side.failedLogs || {})) if (typeof f === 'string') listed.add(f);
+  return listed;
+}
+
+/** The file inside runs/<id> that `requested` names, or null (realpath-checked, no escape). */
+function fileInRun(statusDir, id, requested) {
+  const runDir = path.join(statusDir, 'runs', id);
   try {
-    base = fs.realpathSync(runDir);
-    real = fs.realpathSync(path.resolve(runDir, requested));
+    const base = fs.realpathSync(runDir);
+    const real = fs.realpathSync(path.resolve(runDir, requested));
+    return real.startsWith(base + path.sep) && fs.statSync(real).isFile() ? real : null;
   } catch (_) {
     return null;
   }
-  return real.startsWith(base + path.sep) && fs.statSync(real).isFile() ? real : null;
+}
+
+/**
+ * A log a run lists for one of its sides, resolved inside the run that wrote it; otherwise null.
+ * A side a run carried from an earlier run (a single-side rerun, a watchdog record) keeps that
+ * run's `runId`: its logs live in, and must be listed by, that owning run's own summary. Only files
+ * a run itself lists, and only within its own runs/<id>, are ever served.
+ */
+function runLogFile(statusDir, run, requested) {
+  if (typeof requested !== 'string' || !requested || !run) return null;
+  const sides = (run.summary && run.summary.sides) || {};
+  for (const side of Object.values(sides)) {
+    if (!sideLogs(side).has(requested)) continue;
+    const owner = typeof side.runId === 'string' && side.runId !== run.id ? side.runId : run.id;
+    if (owner !== run.id) {
+      if (!runIdToIso(owner)) continue;
+      const ownSummary = readJson(path.join(statusDir, 'runs', owner, 'summary.json'));
+      const ownSides = (ownSummary && ownSummary.sides) || {};
+      if (!Object.values(ownSides).some((s) => s && (s.runId === undefined || s.runId === owner) && sideLogs(s).has(requested))) continue;
+    }
+    const file = fileInRun(statusDir, owner, requested);
+    if (file) return file;
+  }
+  return null;
 }
 
 function readJson(file) {
