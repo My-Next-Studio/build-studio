@@ -8,7 +8,8 @@
  *   GET  /ops/nightly/brief                    → { configured, red, running } for the tab's dot
  *   POST /ops/nightly/schedule                 → { enabled, at } — per machine, in local.json
  *   POST /ops/nightly/run                      → start a run now (detached)
- *   GET  /ops/nightly/runs/:id/log             → { tail } of that run's run.log (?lines=N)
+ *   GET  /ops/nightly/runs/:id/log             → { tail } of that run's run.log (?lines=N), or with
+ *                                                ?file=<path> of a log the run lists for a side
  *   POST /ops/nightly/runs/:id/investigate     → start an agent diagnosing that run
  *   GET  /ops/nightly/runs/:id/investigation   → { state, markdown }
  *
@@ -301,6 +302,11 @@ function createNightly(config, {
     const run = findRun(settings, req.params.id);
     if (!run) return res.status(404).json({ error: 'no such run' });
     const lines = Math.min(Math.max(Number(req.query.lines) || 200, 1), 2000);
+    if (req.query.file !== undefined) {
+      const file = nl.runLogFile(settings.statusDir, run, String(req.query.file));
+      if (!file) return res.status(404).json({ error: 'no such log in this run' });
+      return res.json({ tail: nl.logTail(file, lines), file: String(req.query.file) });
+    }
     res.json({ tail: nl.logTail(path.join(settings.statusDir, 'runs', run.id, 'run.log'), lines) });
   });
 

@@ -40,6 +40,8 @@ interface SideResult {
   durationMs?: number
   counts?: { executed?: number | null; failed?: number | null } | null
   failedChecks?: string[]
+  /** The log each failed check wrote, by check (a path the run lists; opened scoped to the run). */
+  failedLogs?: Record<string, string>
   logs?: string[]
   skipReason?: string | null
   reason?: string | null
@@ -121,8 +123,22 @@ const SIDE_COLOR: Record<string, string> = {
   missed: 'var(--orange)', running: 'var(--accent)',
 }
 
-/** One line per side: what it tested and how it went, or why it did not need to run. */
-function Sides({ sides }: { sides: Record<string, SideResult> }) {
+const logLink: React.CSSProperties = {
+  background: 'none', border: 'none', padding: 0, cursor: 'pointer', textAlign: 'left',
+  font: 'inherit', textDecoration: 'underline', textUnderlineOffset: 2,
+}
+
+const fileName = (p: string) => p.split('/').pop() || p
+
+/**
+ * One line per side: what it tested and how it went, or why it did not need to run. A failed check
+ * with a log, and every log the side lists, opens that log in the run's log pane.
+ */
+function Sides({ sides, openLog, openFile }: {
+  sides: Record<string, SideResult>
+  openLog: (file: string) => void
+  openFile: string | null
+}) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       <span style={sectionHeader}>Sides</span>
@@ -141,8 +157,31 @@ function Sides({ sides }: { sides: Record<string, SideResult> }) {
               <span style={{ color: 'var(--muted)' }}>{green}</span>
             </div>
             {(r.skipReason || r.reason) && <div style={{ color: 'var(--text-dim)', paddingLeft: 42 }}>{r.skipReason ?? r.reason}</div>}
-            {(r.failedChecks ?? []).map(c => <div key={c} style={{ color: 'var(--red)', paddingLeft: 42 }}>✖ {c}</div>)}
-            {(r.logs ?? []).map(l => <div key={l} style={{ color: 'var(--muted)', paddingLeft: 42, fontFamily: 'var(--mono)', fontSize: 10, wordBreak: 'break-all' }}>{l}</div>)}
+            {(r.failedChecks ?? []).map(c => {
+              const file = r.failedLogs?.[c]
+              return (
+                <div key={c} style={{ color: 'var(--red)', paddingLeft: 42 }}>
+                  ✖ {file ? (
+                    <button type="button" style={{ ...logLink, color: 'var(--red)' }} title={file}
+                      aria-label={`${openFile === file ? 'Hide' : 'Open'} log of ${name} check ${c}`}
+                      aria-pressed={openFile === file} onClick={() => openLog(file)}>
+                      {c}
+                    </button>
+                  ) : c}
+                </div>
+              )
+            })}
+            {(r.logs ?? []).length > 0 && (
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', paddingLeft: 42, fontSize: 10 }}>
+                <span style={{ color: 'var(--muted)' }}>logs</span>
+                {(r.logs ?? []).map(l => (
+                  <button key={l} type="button" style={{ ...logLink, color: openFile === l ? 'var(--accent)' : 'var(--text-dim)', fontFamily: 'var(--mono)' }}
+                    title={l} aria-pressed={openFile === l} onClick={() => openLog(l)}>
+                    {fileName(l)}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )
       })}
@@ -177,6 +216,8 @@ export function NightlyTab() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [timeDraft, setTimeDraft] = useState<string | null>(null)
   const [log, setLog] = useState<string | null>(null)
+  /** Which log the pane shows: null for the run's run.log, else a file the run lists. */
+  const [logFile, setLogFile] = useState<string | null>(null)
   const [inv, setInv] = useState<Investigation | null>(null)
 
   const load = useCallback(async () => {
@@ -216,7 +257,7 @@ export function NightlyTab() {
     return () => { cancelled = true; clearInterval(id) }
   }, [api, selectedRunId, invRunning])
 
-  useEffect(() => { setLog(null) }, [selectedRunId])
+  useEffect(() => { setLog(null); setLogFile(null) }, [selectedRunId])
 
   async function act(fn: () => Promise<{ error?: string } & Partial<Nightly>>) {
     setBusy(true)
@@ -248,10 +289,12 @@ export function NightlyTab() {
     else setInv({ state: 'running', sessionName: d.sessionName })
   }
 
-  async function showLog(run: Run) {
-    if (log !== null) { setLog(null); return }
-    const d = await api.get(`/ops/nightly/runs/${run.id}/log?lines=300`)
-    setLog(d.tail || '(the run wrote no log)')
+  async function showLog(run: Run, file: string | null = null) {
+    if (log !== null && logFile === file) { setLog(null); setLogFile(null); return }
+    const query = file ? `&file=${encodeURIComponent(file)}` : ''
+    const d = await api.get(`/ops/nightly/runs/${run.id}/log?lines=${file ? 2000 : 300}${query}`)
+    setLogFile(file)
+    setLog(d.error ? `(${d.error})` : d.tail || (file ? '(the log is empty)' : '(the run wrote no log)'))
   }
 
   if (!data) {
@@ -358,7 +401,7 @@ export function NightlyTab() {
             <span style={{ flex: 1 }} />
             {selected.summary && (
               <button className="wf-btn secondary" style={{ fontSize: 10, padding: '2px 8px' }} onClick={() => showLog(selected)}>
-                {log !== null ? 'Hide log' : 'Log'}
+                {log !== null && logFile === null ? 'Hide log' : 'Log'}
               </button>
             )}
             {canInvestigate && (
@@ -368,7 +411,9 @@ export function NightlyTab() {
             )}
           </div>
           <div style={{ fontSize: 11, color: s?.error ? 'var(--red)' : 'var(--text-dim)' }}>{s?.error ?? counts(s)}</div>
-          {s?.sides && Object.keys(s.sides).length > 0 && <Sides sides={s.sides} />}
+          {s?.sides && Object.keys(s.sides).length > 0 && (
+            <Sides sides={s.sides} openFile={log !== null ? logFile : null} openLog={file => showLog(selected, file)} />
+          )}
 
           {s?.failures && s.failures.length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -391,6 +436,9 @@ export function NightlyTab() {
             </div>
           )}
 
+          {log !== null && logFile && (
+            <span style={{ ...sectionHeader, wordBreak: 'break-all' }}>Log · {logFile}</span>
+          )}
           {log !== null && (
             <pre style={{
               margin: 0, maxHeight: 320, overflow: 'auto', padding: '8px 10px', borderRadius: 4,

@@ -173,6 +173,41 @@ test('run log: only a real run directory is read', async () => {
   });
 });
 
+test('run log: a failed check\'s own log opens, scoped to the files that run lists inside its directory', async () => {
+  const { n, root } = setup();
+  const id = '2026-12-03T23-30-00-000Z';
+  const runDir = path.join(root, 'tmp', 'nightly-e2e', 'runs', id);
+  const iosLog = path.join(runDir, 'ios', 'FazonTests_signed_serial_.log');
+  const secret = path.join(root, 'secret.txt');
+  writeRun(root, id, {
+    head: 'b', passed: 0, failed: 1, flaky: 0, failures: ['ios › FazonTests (signed, serial) (exit 65)'],
+    sides: {
+      ios: {
+        status: 'failed', failedChecks: ['FazonTests (signed, serial) (exit 65)'],
+        failedLogs: { 'FazonTests (signed, serial) (exit 65)': iosLog }, logs: [iosLog, 'web/relative.log', secret, '../escape.log'],
+      },
+    },
+  });
+  fs.mkdirSync(path.dirname(iosLog), { recursive: true });
+  fs.writeFileSync(iosLog, 'Test Suite started\n** TEST FAILED ** in FoodPickerTests\n');
+  fs.mkdirSync(path.join(runDir, 'web'), { recursive: true });
+  fs.writeFileSync(path.join(runDir, 'web', 'relative.log'), 'web output');
+  fs.writeFileSync(secret, 'not a run log');
+  fs.writeFileSync(path.join(root, 'tmp', 'nightly-e2e', 'runs', 'escape.log'), 'outside the run');
+  fs.writeFileSync(path.join(runDir, 'unlisted.log'), 'never listed');
+  const q = (file) => `/ops/nightly/runs/${id}/log?file=${encodeURIComponent(file)}`;
+  await withServer(n, async (call) => {
+    const opened = await call('GET', q(iosLog));
+    assert.equal(opened.status, 200);
+    assert.match(opened.body.tail, /\*\* TEST FAILED \*\* in FoodPickerTests/, 'the check\'s substantive output, not run.log');
+    assert.equal((await call('GET', q('web/relative.log'))).body.tail, 'web output');
+    assert.equal((await call('GET', q(secret))).status, 404, 'listed but outside the run directory');
+    assert.equal((await call('GET', q('../escape.log'))).status, 404, 'listed but escapes the run directory');
+    assert.equal((await call('GET', q(path.join(runDir, 'unlisted.log')))).status, 404, 'inside the run but not listed');
+    assert.equal((await call('GET', `/ops/nightly/runs/${id}/log`)).body.tail, 'line 1\nline 2', 'without file, run.log as before');
+  });
+});
+
 test('brief and alerts follow the latest finished run', async () => {
   const { n, root } = setup();
   writeRun(root, '2026-11-18T02-30-00-000Z', { head: 'a', passed: 3, failed: 0, flaky: 0 });

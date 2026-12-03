@@ -319,6 +319,33 @@ function logTail(file, lines = 60) {
   }
 }
 
+/**
+ * A log a run lists for one of its sides (`sides[*].logs`, or `sides[*].failedLogs`, which names the
+ * log each failed check wrote), resolved inside that run's own directory; otherwise null. Only files
+ * the run itself lists, and only within runs/<id>, are ever served.
+ */
+function runLogFile(statusDir, run, requested) {
+  if (typeof requested !== 'string' || !requested || !run) return null;
+  const listed = new Set();
+  const sides = (run.summary && run.summary.sides) || {};
+  for (const side of Object.values(sides)) {
+    if (!side || typeof side !== 'object') continue;
+    for (const f of Array.isArray(side.logs) ? side.logs : []) if (typeof f === 'string') listed.add(f);
+    for (const f of Object.values(side.failedLogs || {})) if (typeof f === 'string') listed.add(f);
+  }
+  if (!listed.has(requested)) return null;
+  const runDir = path.join(statusDir, 'runs', run.id);
+  let real;
+  let base;
+  try {
+    base = fs.realpathSync(runDir);
+    real = fs.realpathSync(path.resolve(runDir, requested));
+  } catch (_) {
+    return null;
+  }
+  return real.startsWith(base + path.sep) && fs.statSync(real).isFile() ? real : null;
+}
+
 function readJson(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { return null; }
 }
@@ -333,5 +360,5 @@ module.exports = {
   RUN_RECORD, SCHEDULER_FILE, LOG_FILE, START_GRACE_MS,
   isTime, nightlyConfig, runIdToIso, outcome, readRuns, isAlive, readLock, testKey, recurring,
   currentState, latestSlot, nextSlot, lastAnswer, sameCommit, decide, failureAlert,
-  logTail, readJson, writeJson,
+  logTail, runLogFile, readJson, writeJson,
 };
