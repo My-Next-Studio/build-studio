@@ -16,6 +16,7 @@
  *     branch: main                       # optional (default main): the branch it tests
  *     label: E2E                         # optional, the tab's heading
  *     at: "03:30"                        # optional: the time offered when it is first turned on
+ *     own_checkout: true                 # optional (default false): see below
  *
  * Whether it is on, and at what local time, is per machine: the tab writes
  * `nightly: { enabled, at }` to .build-studio/local.json, which wins over
@@ -31,6 +32,13 @@
  * It is skipped for the day when `branch` is where the last completed run left
  * it: the same code gave its answer already. A run that could not be carried
  * out (setup error) does not count as that answer.
+ *
+ * `own_checkout: true` declares a runner that tests `branch` in a checkout of
+ * its own (never this one) and decides itself what a night needs — a retry
+ * after red, a recheck of unchanged code whose evidence expires or whose
+ * outside inputs changed. For it the scheduler neither waits for this checkout
+ * to be on `branch` nor skips a day on an unchanged head; it still waits while
+ * a workflow is at work. The runner owns the answer to "was tonight needed?".
  *
  * THE STATUS DIRECTORY belongs to the runner:
  *
@@ -81,6 +89,7 @@ function nightlyConfig(config, local = {}) {
       cwd: assertInside(str(n.cwd) || '.', root),
       statusDir: assertInside(str(n.status_dir), root),
       branch: str(n.branch) || 'main',
+      ownCheckout: n.own_checkout === true,
       enabled: mine.enabled === true,
       at: isTime(mine.at) ? mine.at : isTime(n.at) ? n.at : '03:30',
     };
@@ -250,6 +259,7 @@ function decide({ settings, schedulerState, now, current, workflowBusy, checkout
 
   if (current.state !== 'idle') return { action: 'skip', slot, reason: 'a run was already in progress' };
   if (workflowBusy) return { action: 'wait', slot, reason: `waiting: ${workflowBusy}` };
+  if (settings.ownCheckout) return { action: 'start', slot };
   if (checkoutBranch !== settings.branch) {
     return { action: 'wait', slot, reason: `waiting: the checkout is on ${checkoutBranch || 'a detached HEAD'}, not ${settings.branch}` };
   }

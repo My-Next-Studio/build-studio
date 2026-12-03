@@ -144,6 +144,19 @@ test('decide: a red result on unchanged code is still an answer — it is not re
   assert.equal(due({ runs, branchHead: 'aaaaaaa1111111' }).action, 'skip');
 });
 
+test('decide: a runner with its own checkout decides itself — no same-head skip, no branch wait', () => {
+  const own = { ...nl.nightlyConfig({ ...base, nightly: { ...base.nightly, own_checkout: true } }), enabled: true, at: '03:30' };
+  assert.equal(own.ownCheckout, true);
+  assert.equal(settings.ownCheckout, false);
+  const red = [run('2026-11-18T02-30-00-000Z', green('aaaaaaa', { failed: 2 }))];
+  assert.deepEqual(due({ settings: own, runs: red, branchHead: 'aaaaaaa1111111' }), { action: 'start', slot: SLOT });
+  const passed = [run('2026-11-18T02-30-00-000Z', green('aaaaaaa'))];
+  assert.equal(due({ settings: own, runs: passed, branchHead: 'aaaaaaa1111111' }).action, 'start');
+  assert.equal(due({ settings: own, checkoutBranch: 'exec/FAZ-1' }).action, 'start');
+  assert.equal(due({ settings: own, workflowBusy: 'FAZ-1 has an agent at work' }).action, 'wait');
+  assert.equal(due({ settings: own, current: { state: 'running' } }).action, 'skip');
+});
+
 test('decide: a run on another branch is not the answer for this one', () => {
   const runs = [run('2026-11-18T02-30-00-000Z', green('aaaaaaa', { branch: 'exec/X-1' }))];
   assert.equal(due({ runs, branchHead: 'aaaaaaa1111111' }).action, 'start');

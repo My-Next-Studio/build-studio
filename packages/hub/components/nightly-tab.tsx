@@ -28,6 +28,22 @@ interface Summary {
   failures?: string[]
   flakes?: string[]
   error?: string
+  /** Optional: a runner that tests independent parts (e.g. iOS and web) reports each one here. */
+  currentRevision?: string | null
+  sides?: Record<string, SideResult>
+}
+
+interface SideResult {
+  status: string
+  scheduledDate?: string | null
+  testedSha?: string | null
+  durationMs?: number
+  counts?: { executed?: number | null; failed?: number | null } | null
+  failedChecks?: string[]
+  logs?: string[]
+  skipReason?: string | null
+  reason?: string | null
+  lastGreen?: { sha: string; completedAt: string } | null
 }
 
 interface Run {
@@ -97,6 +113,40 @@ function Badge({ outcome }: { outcome: Outcome | null }) {
       fontSize: 9, fontWeight: 700, color: c.color, padding: '1px 6px', border: `1px solid ${c.color}`,
       borderRadius: 3, textTransform: 'uppercase', letterSpacing: '0.04em', whiteSpace: 'nowrap',
     }}>{c.label}</span>
+  )
+}
+
+const SIDE_COLOR: Record<string, string> = {
+  passed: 'var(--green)', unchanged: 'var(--muted)', failed: 'var(--red)', interrupted: 'var(--red)',
+  missed: 'var(--orange)', running: 'var(--accent)',
+}
+
+/** One line per side: what it tested and how it went, or why it did not need to run. */
+function Sides({ sides }: { sides: Record<string, SideResult> }) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <span style={sectionHeader}>Sides</span>
+      {Object.entries(sides).map(([name, r]) => {
+        const color = SIDE_COLOR[r.status] ?? 'var(--muted)'
+        const green = r.lastGreen ? `last green ${r.lastGreen.sha.slice(0, 12)} · ${fmtWhen(r.lastGreen.completedAt)}` : 'no green yet'
+        return (
+          <div key={name} style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 11 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <span style={{ fontWeight: 700, minWidth: 34 }}>{name}</span>
+              <span style={{ fontSize: 9, fontWeight: 700, color, padding: '1px 6px', border: `1px solid ${color}`, borderRadius: 3, textTransform: 'uppercase' }}>{r.status}</span>
+              {r.testedSha && <span style={{ color: 'var(--muted)' }}>@{r.testedSha.slice(0, 12)}</span>}
+              {r.testedSha && <span style={{ color: 'var(--muted)' }}>{fmtDuration((r.durationMs ?? 0) / 1000)}</span>}
+              {r.counts?.executed != null && <span style={{ color: 'var(--text-dim)' }}>{r.counts.executed} executed</span>}
+              {r.scheduledDate && <span style={{ color: 'var(--muted)' }}>night of {r.scheduledDate}</span>}
+              <span style={{ color: 'var(--muted)' }}>{green}</span>
+            </div>
+            {(r.skipReason || r.reason) && <div style={{ color: 'var(--text-dim)', paddingLeft: 42 }}>{r.skipReason ?? r.reason}</div>}
+            {(r.failedChecks ?? []).map(c => <div key={c} style={{ color: 'var(--red)', paddingLeft: 42 }}>✖ {c}</div>)}
+            {(r.logs ?? []).map(l => <div key={l} style={{ color: 'var(--muted)', paddingLeft: 42, fontFamily: 'var(--mono)', fontSize: 10, wordBreak: 'break-all' }}>{l}</div>)}
+          </div>
+        )
+      })}
+    </div>
   )
 }
 
@@ -318,6 +368,7 @@ export function NightlyTab() {
             )}
           </div>
           <div style={{ fontSize: 11, color: s?.error ? 'var(--red)' : 'var(--text-dim)' }}>{s?.error ?? counts(s)}</div>
+          {s?.sides && Object.keys(s.sides).length > 0 && <Sides sides={s.sides} />}
 
           {s?.failures && s.failures.length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
