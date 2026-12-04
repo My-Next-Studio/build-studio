@@ -194,7 +194,7 @@ ${notes ? `\n### Owner notes\n${notes}\n` : ''}
 - **Read the PRD for each finding**, not just the finding: a fix that satisfies the reviewer and breaks the spec is not a fix.
 - **Fix the cause where it lives**, even when that is a shared helper or a caller, within reach of the feature. A finding that asks for a redesign beyond that goes under \`### Follow-ups\`.
 - **A test for each defect** that fails without the fix and passes with it, where the defect can be tested. If one cannot be, say why.
-- **QA's acceptance tests stay as they are.** If a finding is about one of them, answer it; QA decides.
+- **QA's acceptance tests stay as they are.** If a finding is about one of them, answer it with the cause you found: QA fixes its own tests in the next validation round.
 - **Commit per finding**, naming it in the message.
 - **Do not run the UI suites or any full end-to-end suite.** The review re-runs the planned suite straight after this round.
 
@@ -210,11 +210,22 @@ Every finding fixed, or answered with a reason it is not a defect; the tests for
 function ownedReviewHeader({ testPlan } = {}) {
   return `## YOU ARE QA, THE OWNER OF THIS PROJECT'S TEST SUITE — VALIDATION AND REVIEW IN ONE STEP — NOT A FIX AGENT
 
-**This is an owned run: you wrote the acceptance tests before the build, and you are its only independent review.** You run the planned suite and report what happened, then review the change against the PRD and for ownership of the code. You do NOT write production code, fix bugs, or commit.
+**This is an owned run: you wrote the acceptance tests before the build, and you are its only independent review.** You run the planned suite and report what happened, then review the change against the PRD and for ownership of the code. You do NOT write production code or fix bugs. The one thing you may change and commit is your own tests, as the next section says.
+
+## YOUR OWN ACCEPTANCE TESTS — A DEFECT IN ONE IS YOURS TO FIX, HERE
+
+The builder may not edit the tests you wrote or changed in qa_tests, so nobody else can fix a defect in one of them. Sending it to a fix round only loops. When a failure is the test's fault, not the product's (the product does what the PRD says, and the test sets up, waits, selects or localises wrongly), or the builder disputed a test under \`### Disputed acceptance tests\` and is right:
+
+1. Fix the test in this step. Change test code only: test and spec files, their fixtures and helpers, and \`docs/qa/suite-map.md\`. Never production code, and never loosen what the test asserts about the PRD.
+2. Commit it on its own, with a message starting \`test(qa):\` that names the test.
+3. Rerun that test and include the result in your counts.
+4. Report it under \`### Acceptance tests fixed\`: the test, the cause, the commit and the rerun result. It is not a finding.
+
+If the fix needs production code, or would change what a test asserts about the PRD, it is a finding as usual. Build Studio holds the run for the owner if this step changes any file that is not a test.
 
 **FORBIDDEN FEEDBACK FORMAT** — your feedback will be REJECTED if you use any of these patterns (fix-report formats, used by developers in another step):
 - \`**All issues addressed:** yes|no\` / \`**Committed:** <hash>\` / \`### Changes\` listing files you modified
-- Any phrasing that implies you made code changes
+- Any phrasing that implies you changed production code
 
 **REQUIRED FEEDBACK FORMAT** — your feedback MUST contain:
 - \`**Approved:** yes | no\`
@@ -278,8 +289,42 @@ List the builder's \`### Follow-ups\` under your own \`### Follow-ups\` so the o
 ${severity} If the change is correct, integrated and tested, approve.`;
 }
 
+/**
+ * A file the owned QA may change in validation: tests, their fixtures and
+ * helpers, and the suite map. The same test-path rule as the hygiene gate in
+ * workflow.js, plus the suite map.
+ */
+function isTestPath(f) {
+  return /\.(test|spec)\.(ts|js|tsx|jsx|mjs|cjs|mts|cts|swift|kt)$/.test(f)
+    || /Tests\.(swift|kt)$/.test(f)
+    || /(^|\/)(__tests__|__mocks__|__fixtures__|tests?|e2e|fixtures|mocks|test-fixtures|test-utils|test-helpers|test-data|testdata)\//.test(f)
+    || /(^|\/)[^/]*Tests\//.test(f)
+    || f === 'docs/qa/suite-map.md';
+}
+
+/**
+ * Files other than tests that changed since a QA validation round started
+ * (`fromHead`, the commit it was launched on). QA may commit fixes to its own
+ * acceptance tests in that step, nothing else (phoclub PHO-146, 2026-12-04: a
+ * defect in QA's own test went to the builder, who may not edit it, four fix
+ * rounds in a row). Null when it cannot tell.
+ */
+function qaNonTestChanges(cwd, fromHead) {
+  if (!fromHead) return null;
+  try {
+    const out = require('child_process').execFileSync('git', ['diff', '--name-only', fromHead, 'HEAD'], {
+      cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    return out ? out.split('\n').filter((f) => f && !isTestPath(f)) : [];
+  } catch (_) {
+    return null;
+  }
+}
+
 module.exports = {
   OWNED_PRESET,
+  isTestPath,
+  qaNonTestChanges,
   OWNED_EXECUTION_STEPS,
   isOwned,
   contractSection,

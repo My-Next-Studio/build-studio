@@ -5429,6 +5429,22 @@ ${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}codex exec resume${da
         }
       }
 
+      // An owned QA round may commit fixes to its own acceptance tests, and
+      // nothing else (owned-execution.js qaNonTestChanges). Anything else it
+      // changed is not reviewed by anyone: hold for the owner.
+      if (wf.currentStep === 'qa_validation' && owned.isOwned(wf)) {
+        const strayFiles = owned.qaNonTestChanges(projectRoot, wf.qaTestedHead);
+        if (strayFiles && strayFiles.length) {
+          if (!step.autoAdvanceError) {
+            const shown = strayFiles.slice(0, 5).join(', ') + (strayFiles.length > 5 ? `, and ${strayFiles.length - 5} more` : '');
+            step.autoAdvanceError = `QA round ${wf.round} changed files that are not tests (${shown}). In an owned run QA may fix only its own tests in validation. Held for you: review those commits, then approve, or send back to the devs with notes.`;
+            state.saveWorkflow(wf);
+            console.warn(`[auto-advance] held on qa_validation round ${wf.round}: QA changed ${strayFiles.length} non-test file(s)`);
+          }
+          return;
+        }
+      }
+
       // A QA round that followed a fix round which changed nothing, and still
       // blocks: the builder has already decided the finding can't be fixed in
       // code, so another fix round rebuilds the same state. Hold for the owner

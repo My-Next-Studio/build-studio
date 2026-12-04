@@ -302,6 +302,46 @@ test('auto-advance does not hold a blocking QA round after a fix round that chan
   } finally { await srv.close(); repo.clean(); }
 });
 
+// An owned QA round may commit fixes to its own tests and nothing else
+// (phoclub PHO-146, 2026-12-04): a change to any other file holds the run.
+const CLEAN_QA = '**Approved:** yes\n**Blocking:** 0  |  **Medium:** 0  |  **Low:** 0\n**Tests passed:** 12/12\n\n### Acceptance tests fixed\n- notes.spec.ts: missing language, fixed in abc';
+
+async function ownedQaRoundThatCommits(srv, root, file) {
+  await srv.post('/api/workflow/start', { type: 'execution', input: 'LS-002', preset: 'owned' });
+  const wf = srv.state.loadWorkflow();
+  wf.currentStep = 'qa_validation';
+  wf.qaTestedHead = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+  wf.steps.qa_validation = { status: 'running', agents: [{ role: 'QA', window: 'qa-validate', status: 'done', feedback: CLEAN_QA }] };
+  srv.state.saveWorkflow(wf);
+  fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+  fs.writeFileSync(path.join(root, file), 'changed by QA\n');
+  execFileSync('git', ['add', file], { cwd: root });
+  execFileSync('git', ['commit', '-qm', 'qa commit'], { cwd: root });
+}
+
+test('auto-advance holds an owned QA round that changed a file that is not a test', async () => {
+  const repo = makeFixtureRepo();
+  const srv = await mountRouter(repo.root);
+  try {
+    await ownedQaRoundThatCommits(srv, repo.root, 'src/notes.js');
+    await tickOnce(srv);
+    const after = srv.state.loadWorkflow();
+    assert.equal(after.currentStep, 'qa_validation');
+    assert.match(after.steps.qa_validation.autoAdvanceError, /not tests \(src\/notes\.js\)/);
+  } finally { await srv.close(); repo.clean(); }
+});
+
+test('auto-advance lets an owned QA round through that fixed only its own test', async () => {
+  const repo = makeFixtureRepo();
+  const srv = await mountRouter(repo.root);
+  try {
+    await ownedQaRoundThatCommits(srv, repo.root, 'e2e/notes.spec.ts');
+    await tickOnce(srv);
+    const after = srv.state.loadWorkflow();
+    assert.ok(!/not tests/.test(after.steps.qa_validation.autoAdvanceError || ''), after.steps.qa_validation.autoAdvanceError);
+  } finally { await srv.close(); repo.clean(); }
+});
+
 // Findings only the owner can close (lib/awaiting-owner.js): auto-advance
 // holds instead of approving on Blocking: 0 or starting a fix round, and send
 // to devs refuses unless the owner directs it.

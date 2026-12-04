@@ -69,3 +69,52 @@ test('the folded rules reach builders and reviewers, not other roles', () => {
   assert.match(defectRulesFor('Code Reviewer'), /fixture/i);
   assert.equal(defectRulesFor('PM'), '');
 });
+
+// phoclub PHO-146, 2026-12-04: a defect in QA's own acceptance test went to the
+// builder, who may not edit it, for four fix rounds. QA now fixes its own tests
+// in validation, and the engine holds if it changes anything else.
+test('validation lets QA fix its own tests, and only its tests', () => {
+  const { isTestPath, qaNonTestChanges } = require('./owned-execution');
+  const header = ownedReviewHeader({ testPlan: PLAN });
+  assert.match(header, /A DEFECT IN ONE IS YOURS TO FIX, HERE/);
+  assert.match(header, /### Acceptance tests fixed/);
+  assert.match(header, /test\(qa\):/);
+  assert.match(ownedFixSection({ prdPath: 'p.md', findings: 'x' }), /QA fixes its own tests in the next validation round/);
+  assert.match(contractSection('QA'), /Your tests can be wrong too/);
+
+  for (const f of ['apps/web/e2e/albums.spec.ts', 'apps/web/e2e/support/ui.ts', 'supabase/tests/rls.sql',
+    'src/lib/notes.test.ts', 'ios/AppTests/FooTests.swift', 'docs/qa/suite-map.md']) {
+    assert.equal(isTestPath(f), true, f);
+  }
+  for (const f of ['apps/web/src/lib/notes.ts', 'supabase/migrations/1_x.sql', 'docs/prds/PRD-1.md']) {
+    assert.equal(isTestPath(f), false, f);
+  }
+
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const { execFileSync } = require('child_process');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'owned-qa-'));
+  const git = (...a) => execFileSync('git', a, { cwd: root, encoding: 'utf8' }).trim();
+  try {
+    git('init', '-q');
+    git('config', 'user.email', 't@example.com');
+    git('config', 'user.name', 'T');
+    fs.mkdirSync(path.join(root, 'e2e'));
+    fs.writeFileSync(path.join(root, 'e2e/a.spec.ts'), 'a\n');
+    fs.writeFileSync(path.join(root, 'app.ts'), 'a\n');
+    git('add', '-A');
+    git('commit', '-qm', 'init');
+    const start = git('rev-parse', 'HEAD');
+    assert.deepEqual(qaNonTestChanges(root, start), []);
+    fs.writeFileSync(path.join(root, 'e2e/a.spec.ts'), 'b\n');
+    git('commit', '-qam', 'test(qa): fix');
+    assert.deepEqual(qaNonTestChanges(root, start), []);
+    fs.writeFileSync(path.join(root, 'app.ts'), 'b\n');
+    git('commit', '-qam', 'oops');
+    assert.deepEqual(qaNonTestChanges(root, start), ['app.ts']);
+    assert.equal(qaNonTestChanges(root, null), null);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

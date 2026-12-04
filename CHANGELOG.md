@@ -64,6 +64,12 @@ that move underneath you without your having edited anything.
   carrying the project's `BUILD_STUDIO_AGENT` marker are touched: your own
   sessions and the Claude in Chrome browser are not. What was closed is written
   to the run's log (`tmp/logs/workflow-<id>.md`) and the project-server log.
+- **An owned run no longer loops on a defect in QA's own acceptance test.**
+  The builder may not edit QA's tests, so a broken one went to fix round after
+  fix round, each answered "QA's test, not mine", until the run was held. QA
+  now fixes its own tests in validation: test code only, in a commit of its
+  own, reported under `### Acceptance tests fixed`. If a validation round
+  changes any file that is not a test, the run is held for you.
 
 ### Known issues
 
