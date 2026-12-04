@@ -56,7 +56,7 @@ playwright-cli eval "document.title"    # run JS
 playwright-cli -s=mobile open http://localhost:<port>  # named session
 playwright-cli list                     # list sessions
 playwright-cli close                    # close current
-playwright-cli close-all               # close all sessions
+playwright-cli -s=mobile close          # close a named session
 ```
 
 ## Verification patterns
@@ -142,8 +142,11 @@ print(f'Overall: {np.mean(diff < 30) * 100:.1f}%')
 4. **Screenshots are evidence** — every visual AC claim should have a screenshot path
    in your feedback. "Looks correct" without a screenshot is not verifiable.
 
-5. **Close the browser** — always `playwright-cli close` when done. Zombie browsers
-   consume memory and ports.
+5. **Close the browser** — always `playwright-cli close` (with your `-s=<name>`) when
+   done. Zombie browsers consume memory and ports. Build Studio closes any session you
+   leave open when your step or run ends, but only as a safety net: until then your
+   browser holds memory, so close it yourself. Do not use `close-all`: it reaches
+   sessions that are not yours, including the owner's own.
 
 6. **Don't write Python scripts** — `playwright-cli` handles browser automation directly.
    Only fall back to Python Playwright for complex multi-step scenarios that can't be

@@ -73,7 +73,8 @@ test('Codex: the id is read back by the interview marker, then resumed', () => {
   const s = ki.launchInterview({ config, tmuxOps: tmux, prior, findSessionId: (q) => { lookups.push(q); return 'cx-7'; } });
   assert.equal(lookups[0].marker, ki.interviewMarker('Example App'));
   assert.equal(s.cliSessionId, 'cx-7');
-  assert.match(sent(tmux)[0], /^cd '.*' && codex 'resume' 'cx-7' /);
+  // The marker prefix tags the CLI for browser cleanup (agent-browsers.js).
+  assert.match(sent(tmux)[0], /^cd '.*' && BUILD_STUDIO_AGENT=[A-Za-z0-9_.-]+ codex 'resume' 'cx-7' /);
 });
 
 test('a CLI switch starts a fresh interview', () => {

@@ -5,6 +5,7 @@ const path = require('path');
 // Opus/Sonnet 4.6, two generations behind the workflow launch path.
 const { MODEL_IDS } = require('@build-studio/shared/cli');
 const { createMergeLock } = require('../git-merge');
+const agentBrowsers = require('../agent-browsers');
 
 // The run's title: the first heading of docs/execution-plan.md, when one exists.
 function executionPlanTitle(docsPath) {
@@ -75,6 +76,11 @@ function createRunRouter(config, state, gitOps, tmuxOps, broadcast) {
 
     // Kill tmux session
     if (run.sessionName) tmuxOps.killSession(run.sessionName);
+    // And the Playwright browsers its agents left open (agent-browsers.js).
+    if (run.sessionName) {
+      const markers = new Set((run.workers || []).filter((w) => w.window).map((w) => agentBrowsers.tmuxAgentMarker({ projectRoot, sessionName: run.sessionName, window: w.window })));
+      if (markers.size) agentBrowsers.closeAgentBrowsersLater({ projectRoot, reason: 'run cancelled', match: (m) => markers.has(m.value) });
+    }
 
     // Remove worktrees
     for (const worker of run.workers || []) {
@@ -141,10 +147,12 @@ function createRunRouter(config, state, gitOps, tmuxOps, broadcast) {
       const initialPrompt = `Read TASK.md and execute the task using /${skill}. When you are done, commit your output files with git (git add docs/ src/ && git commit -m "feat: <short description>"). Do NOT add or commit TASK.md or start.sh. Do not skip the commit.`;
       // Brew shellenv is Apple-Silicon-pathed; add a command -v fallback probe
       // (Intel /usr/local, npm-global, ~/.local) like workflow.js/oneshot.js.
-      const startScript = `#!/bin/bash\neval "$(/opt/homebrew/bin/brew shellenv)" 2>/dev/null\nif ! command -v claude >/dev/null 2>&1; then\n  for p in /opt/homebrew/bin /usr/local/bin "$HOME/.npm-global/bin" "$HOME/.local/bin"; do\n    if [ -x "$p/claude" ]; then PATH="$p:$PATH"; break; fi\n  done\nfi\nclaude${dangerFlag}${modelFlag} "${initialPrompt.replace(/"/g, '\\"')}"\n`;
+      // Marks the agent so the browsers it opens are closed with it (agent-browsers.js).
+      const windowName = branch.replace(/^agent-/, '').replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 15);
+      const browserEnvLine = agentBrowsers.envLine(agentBrowsers.tmuxAgentMarker({ projectRoot, sessionName, window: windowName }));
+      const startScript = `#!/bin/bash\neval "$(/opt/homebrew/bin/brew shellenv)" 2>/dev/null\n${browserEnvLine}if ! command -v claude >/dev/null 2>&1; then\n  for p in /opt/homebrew/bin /usr/local/bin "$HOME/.npm-global/bin" "$HOME/.local/bin"; do\n    if [ -x "$p/claude" ]; then PATH="$p:$PATH"; break; fi\n  done\nfi\nclaude${dangerFlag}${modelFlag} "${initialPrompt.replace(/"/g, '\\"')}"\n`;
       fs.writeFileSync(path.join(wtPath, 'start.sh'), startScript, { mode: 0o755 });
 
-      const windowName = branch.replace(/^agent-/, '').replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 15);
       const logFile = path.join(logsPath, `${branch}.log`);
       const keyUnset = unsetKey ? 'unset ANTHROPIC_API_KEY && ' : '';
 

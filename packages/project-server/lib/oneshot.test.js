@@ -576,3 +576,33 @@ test('runOneShot: agent_defaults are threaded into the spawn call', async () => 
     cleanDir(projectRoot);
   }
 });
+
+// ─── Browsers the agent opens (agent-browsers.js) ────────────────────────────
+
+test('the agent is marked, and its browsers are closed when the run ends', async () => {
+  const projectRoot = makeTmpDir();
+  try {
+    const fakeSpawn = makeFakeSpawn('success');
+    const closes = [];
+    const { runOneShot } = createOneShotRunner({
+      spawnFn: fakeSpawn,
+      tmuxOpsFactory: fakeTmuxOpsFactory,
+      closeBrowsers: (opts) => closes.push(opts),
+    });
+    const { runId, donePromise } = runOneShot({ projectRoot, prompt: 'p', label: 'marketing' });
+    await donePromise;
+    const agentBrowsers = require('./agent-browsers');
+    const marker = fakeSpawn.calls[0].options.env[agentBrowsers.AGENT_VAR];
+    const parsed = agentBrowsers.parseMarker(marker);
+    assert.ok(parsed, 'the spawned agent carries a marker');
+    assert.equal(parsed.scope, 'os');
+    assert.equal(parsed.runKey, runId);
+    assert.equal(parsed.projectTag, agentBrowsers.projectTag(projectRoot));
+    assert.equal(closes.length, 1);
+    assert.equal(closes[0].projectRoot, projectRoot);
+    assert.equal(closes[0].match(parsed), true);
+    assert.equal(closes[0].match(agentBrowsers.parseMarker(agentBrowsers.agentMarker({ projectRoot, scope: 'os', runKey: 'other', agentKey: 'marketing' }))), false);
+  } finally {
+    cleanDir(projectRoot);
+  }
+});

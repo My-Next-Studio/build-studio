@@ -5,6 +5,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn: defaultSpawn } = require('child_process');
 const { createTmuxOps } = require('./tmux');
+const agentBrowsers = require('./agent-browsers');
 // Single source of truth for model-name → CLI model-id, shared with the
 // workflow launch path. This used to be a private two-entry copy pinned to
 // Opus/Sonnet 4.6, which silently held oneshot launches two generations behind
@@ -20,7 +21,7 @@ const RETENTION_DAYS = 7;
  * workflow-agent launches with respect to permission bypass, API-key handling,
  * and model selection.
  */
-function buildSpawnOptions({ promptFile, projectRoot, agentDefaults }) {
+function buildSpawnOptions({ promptFile, projectRoot, agentDefaults, browserMarker }) {
   const argv = ['-p', '@' + promptFile];
 
   const { resolvePermissionMode } = require('./permission-mode');
@@ -37,6 +38,9 @@ function buildSpawnOptions({ promptFile, projectRoot, agentDefaults }) {
   if (agentDefaults && agentDefaults.unset_api_key === true) {
     delete env.ANTHROPIC_API_KEY;
   }
+  // Marks the agent so the browsers it opens are closed when the run ends
+  // (agent-browsers.js).
+  if (browserMarker) env[agentBrowsers.AGENT_VAR] = browserMarker;
   // Ensure `claude` resolves. The workflow-agent launch (api/run.js) runs claude inside a
   // bash script that first does `eval "$(/opt/homebrew/bin/brew shellenv)"`, so it gets the
   // full PATH. This is a DIRECT spawn, which inherits the project-server's PATH — and when
@@ -71,7 +75,7 @@ function sweepOldFiles(oneshotDir) {
 /**
  * Factory that creates a oneshot runner with injectable dependencies (for testing).
  */
-function createOneShotRunner({ spawnFn = defaultSpawn, tmuxOpsFactory = createTmuxOps } = {}) {
+function createOneShotRunner({ spawnFn = defaultSpawn, tmuxOpsFactory = createTmuxOps, closeBrowsers = agentBrowsers.closeAgentBrowsersLater } = {}) {
   // Per-project concurrency map: projectRoot → runId
   const concurrencyMap = new Map();
 
@@ -82,7 +86,7 @@ function createOneShotRunner({ spawnFn = defaultSpawn, tmuxOpsFactory = createTm
     return statusRegistry.get(runId) || null;
   }
 
-  function spawnPass(promptFile, projectRoot, logPath, agentDefaults) {
+  function spawnPass(promptFile, projectRoot, logPath, agentDefaults, browserMarker) {
     return new Promise((resolve, reject) => {
       // Open synchronously so the fd is valid even if the oneshotDir is cleaned
       // up before the async I/O completes (e.g. in tests with short timeouts).
@@ -92,7 +96,7 @@ function createOneShotRunner({ spawnFn = defaultSpawn, tmuxOpsFactory = createTm
       // Argv array — no shell interpolation of user-supplied content.
       // Honors project agent_defaults (skip_permissions, unset_api_key, model)
       // so oneshot launches behave the same way workflow agents do.
-      const { argv, spawnOpts } = buildSpawnOptions({ promptFile, projectRoot, agentDefaults });
+      const { argv, spawnOpts } = buildSpawnOptions({ promptFile, projectRoot, agentDefaults, browserMarker });
       const proc = spawnFn('claude', argv, spawnOpts);
 
       let stderrBuf = '';
@@ -121,15 +125,18 @@ function createOneShotRunner({ spawnFn = defaultSpawn, tmuxOpsFactory = createTm
     });
   }
 
-  function runPassesSequentially(promptFiles, projectRoot, logPath, agentDefaults) {
+  function runPassesSequentially(promptFiles, projectRoot, logPath, agentDefaults, browserMarker) {
     return promptFiles.reduce(
-      (chain, promptFile) => chain.then(() => spawnPass(promptFile, projectRoot, logPath, agentDefaults)),
+      (chain, promptFile) => chain.then(() => spawnPass(promptFile, projectRoot, logPath, agentDefaults, browserMarker)),
       Promise.resolve()
     );
   }
 
-  function teardown(projectRoot, promptFiles) {
+  function teardown(projectRoot, promptFiles, browserMarker) {
     concurrencyMap.delete(projectRoot);
+    if (browserMarker) {
+      closeBrowsers({ projectRoot, reason: 'one-shot run ended', match: (m) => m.value === browserMarker });
+    }
     for (const f of promptFiles) {
       try { fs.unlinkSync(f); } catch {}
     }
@@ -163,6 +170,7 @@ function createOneShotRunner({ spawnFn = defaultSpawn, tmuxOpsFactory = createTm
     }
 
     const runId = crypto.randomBytes(8).toString('hex');
+    const browserMarker = agentBrowsers.agentMarker({ projectRoot, scope: 'os', runKey: runId, agentKey: label || 'oneshot' });
     const timestamp = Date.now();
     const sessionName = `oneshot-${label}-${timestamp}`;
     const oneshotDir = path.join(projectRoot, 'tmp', 'oneshot');
@@ -207,18 +215,18 @@ function createOneShotRunner({ spawnFn = defaultSpawn, tmuxOpsFactory = createTm
       const timeoutHandle = setTimeout(() => {
         timedOut = true;
         try { tmuxOps.killSession(sessionName); } catch {}
-        teardown(projectRoot, promptFiles);
+        teardown(projectRoot, promptFiles, browserMarker);
         status.state = 'timeout';
         status.durationMs = Date.now() - startedAt;
         resolve({ state: 'timeout' });
       }, maxDuration);
 
-      runPassesSequentially(promptFiles, projectRoot, logPath, agentDefaults)
+      runPassesSequentially(promptFiles, projectRoot, logPath, agentDefaults, browserMarker)
         .then(() => {
           if (timedOut) return;
           clearTimeout(timeoutHandle);
           try { tmuxOps.killSession(sessionName); } catch {}
-          teardown(projectRoot, promptFiles);
+          teardown(projectRoot, promptFiles, browserMarker);
           status.state = 'complete';
           status.durationMs = Date.now() - startedAt;
           resolve({ state: 'complete' });
@@ -227,7 +235,7 @@ function createOneShotRunner({ spawnFn = defaultSpawn, tmuxOpsFactory = createTm
           if (timedOut) return;
           clearTimeout(timeoutHandle);
           try { tmuxOps.killSession(sessionName); } catch {}
-          teardown(projectRoot, promptFiles);
+          teardown(projectRoot, promptFiles, browserMarker);
           status.state = 'error';
           status.durationMs = Date.now() - startedAt;
           status.exitCode = err.exitCode || null;

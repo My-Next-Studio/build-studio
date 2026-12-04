@@ -18,6 +18,8 @@ const agentRelaunch = require('../agent-relaunch');
 const uitestScope = require('../uitest-scope');
 const devPorts = require('../dev-ports');
 const runEmulators = require('../run-emulators');
+const agentBrowsers = require('../agent-browsers');
+const { targetLive } = require('../interactive-session');
 const suiteScope = require('../suite-scope');
 const learningScope = require('../learning-scope');
 const limitBlock = require('../limit-block');
@@ -899,6 +901,7 @@ function createWorkflowRouter(config, state, gitOps, tmuxOps, broadcast) {
     if (wf.currentStep === 'completed' && wf.sessionName) {
       try { tmuxOps.killSessionAndDevPorts(wf.sessionName, devPorts.ownedPorts(wf)); } catch (_) {}
       runEmulators.stopRunEmulators(runEmulators.runIdFor(wf.id, projectRoot));
+      closeRunBrowsers(wf, 'run completed');
     }
   };
 
@@ -927,6 +930,69 @@ function createWorkflowRouter(config, state, gitOps, tmuxOps, broadcast) {
       fs.appendFileSync(logFile, line);
     } catch (_) {}
   }
+
+  // --- Browsers agents leave open (lib/agent-browsers.js) ---
+  // Every agent's start script exports a marker naming this run and its
+  // window; the Playwright session daemons it opens inherit it. They are closed
+  // when the agent reports, when it is relaunched, when the run ends, and by a
+  // sweep for whatever those miss. What was closed goes into the run's log.
+  function browserLogTo(wf) {
+    return (lines, reason) => appendTelemetryLog(wf, {
+      round: wf.round || 1,
+      step: wf.currentStep,
+      role: `Build Studio (browser cleanup: ${reason})`,
+      feedback: lines.map((l) => `- ${l}`).join('\n'),
+      at: new Date().toISOString(),
+    });
+  }
+
+  function agentBrowserMarker(wf, window) {
+    return agentBrowsers.agentMarker({ projectRoot, scope: 'wf', runKey: wf.id, agentKey: window });
+  }
+
+  /** Close the browsers one agent left open. Returns at once. */
+  function closeAgentBrowsersOf(wf, agent, why) {
+    if (!wf || !wf.id || !agent || !agent.window) return;
+    const marker = agentBrowserMarker(wf, agent.window);
+    agentBrowsers.closeAgentBrowsersLater({
+      projectRoot,
+      reason: `${agent.role || agent.window} ${why}`,
+      match: (m) => m.value === marker,
+      logTo: browserLogTo(wf),
+    });
+  }
+
+  /** Close every browser an agent of this run left open. Returns at once. */
+  function closeRunBrowsers(wf, why) {
+    if (!wf || !wf.id) return;
+    const runKey = agentBrowsers.markerPart(wf.id);
+    agentBrowsers.closeAgentBrowsersLater({
+      projectRoot,
+      reason: why,
+      match: (m) => m.scope === 'wf' && m.runKey === runKey,
+      logTo: browserLogTo(wf),
+    });
+  }
+
+  // The sweep: closes what the explicit closes above miss (a step skipped by
+  // hand, an agent given up on, an interview whose CLI exited, a server
+  // restarted mid-run). Its rule is agentBrowsers.isAgentLive.
+  function sweepAgentBrowsers() {
+    agentBrowsers.sweep({
+      projectRoot,
+      isLive: (m) => agentBrowsers.isAgentLive(m, {
+        loadWorkflow: () => state.loadWorkflow(),
+        agentsOf: agentRecovery.allAgentsOf,
+        tmuxAgentRunning: (target) => targetLive(tmuxOps, target).agentRunning,
+      }),
+      logTo: (lines, reason) => {
+        const wf = state.loadWorkflow();
+        if (wf && wf.id) browserLogTo(wf)(lines, reason);
+      },
+    }).catch(() => {});
+  }
+  const browserSweepTimer = setInterval(sweepAgentBrowsers, 2 * 60 * 1000);
+  if (browserSweepTimer.unref) browserSweepTimer.unref();
 
   /**
    * Write a worklog entry to the Obsidian daily note when a workflow completes.
@@ -2620,7 +2686,10 @@ ${EFFICIENCY_INSTRUCTIONS}`,
       const devUrlEnvLine = devPorts.devUrlEnvLines(wf.devServerPorts, config.dev_commands);
       // Marks every process the agent starts as this run's, so the Android
       // emulator it boots can be stopped when the run ends (run-emulators.js).
-      const runIdEnvLine = `export ${runEmulators.RUN_ID_VAR}=${JSON.stringify(runEmulators.runIdFor(wf.id, projectRoot))}\n`;
+      // The second marker names the agent too, so the Playwright browsers it
+      // opens can be closed when it reports or is relaunched (agent-browsers.js).
+      const runIdEnvLine = `export ${runEmulators.RUN_ID_VAR}=${JSON.stringify(runEmulators.runIdFor(wf.id, projectRoot))}\n`
+        + agentBrowsers.envLine(agentBrowserMarker(wf, windowName));
       // Which device suites the branch must run (suite-scope.js). Empty for a
       // project without any.
       const suiteEnvLine = suiteScope.envLines(suiteScope.deviceSuites(config, projectRoot), suiteScope.CLI_PATH);
@@ -3098,6 +3167,7 @@ ${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}codex exec resume${da
   function stopWorkflow(wf) {
     if (wf.sessionName) tmuxOps.killSessionAndDevPorts(wf.sessionName, devPorts.ownedPorts(wf));
     runEmulators.stopRunEmulators(runEmulators.runIdFor(wf.id, projectRoot));
+    closeRunBrowsers(wf, 'run stopped');
     // Clean up generated start scripts from project root
     try {
       const files = fs.readdirSync(projectRoot);
@@ -4576,6 +4646,7 @@ ${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}codex exec resume${da
     captureCodexTelemetry(wf, agent);
     // Telemetry is harvested from files, not the pane — safe to close it now.
     reapAgentWindow(wf, agent);
+    closeAgentBrowsersOf(wf, agent, 'reported');
     const feedbackEntry = { role, feedback, round: wf.round, step: wf.currentStep, at: new Date().toISOString() };
     wf.feedback.push(feedbackEntry);
 
@@ -5525,6 +5596,9 @@ ${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}codex exec resume${da
       if (old.window) {
         try { tmuxOps.killWindowAndChildren(`${wf.sessionName}:${old.window}`); } catch (_) {}
       }
+      // Before the relaunch: the new agent gets the same window, so the same
+      // marker, and the sweep would take the old browser for the new agent's.
+      closeAgentBrowsersOf(wf, old, 'relaunched');
       if (_aaReject.step === wf.currentStep) _aaReject = { step: null, count: 0, error: null };
       if (step.autoAdvanceError) delete step.autoAdvanceError;
       const [launched] = launchWorkflowAgents(wf, [agentRelaunch.relaunchSpec(old, wf.round || 1)], { useWorktrees: false });
@@ -5563,6 +5637,7 @@ ${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}codex exec resume${da
       }
       // Kill any running agent windows for this step (including duplicates from failed relaunches)
       if (step.agents) {
+        for (const a of step.agents) closeAgentBrowsersOf(wf, a, 'step relaunched');
         const { execFileSync } = require('child_process');
         const windowNames = new Set(step.agents.filter(a => a.window).map(a => a.window));
         // List all windows and kill any matching the agent window names
@@ -5603,6 +5678,7 @@ ${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}codex exec resume${da
           for (const a of ts.agents || []) {
             if (!a.window) continue;
             try { tmuxOps.killWindowAndChildren(`${wf.sessionName}:${a.window}`); } catch (_) {}
+            closeAgentBrowsersOf(wf, a, 'step relaunched');
           }
           ts.agents = [];
           ts.status = 'pending';
@@ -6231,6 +6307,7 @@ Fix only the issues raised. Commit your changes.`,
       captureOpencodeTelemetry(wf, agent, (f) => (f.taskExecution?.taskStates?.[String(taskIdx)]?.agents || []).find(a => normalizeRole(a.role) === normalizeRole(role)));
       // Telemetry is harvested from files, not the pane — safe to close it now.
       reapAgentWindow(wf, agent);
+      closeAgentBrowsersOf(wf, agent, 'reported');
     }
 
     // Evidence sanity-check: agents sometimes claim to have committed files or
@@ -9158,6 +9235,7 @@ ${EFFICIENCY_INSTRUCTIONS}`,
           if (a.window) {
             const target = `${wf.sessionName}:${a.window}`;
             try { tmuxOps.killWindowAndChildren(target); } catch (_) {}
+            closeAgentBrowsersOf(wf, a, 'relaunched');
           }
         }
 

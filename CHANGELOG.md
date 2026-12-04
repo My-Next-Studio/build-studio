@@ -21,7 +21,7 @@ that move underneath you without your having edited anything.
 
 ---
 
-## 2026-12-04 — Dependency security updates; a default chain per project
+## 2026-12-04 — Dependency security updates; a default chain per project; agents' browsers are closed
 
 ### Added
 
@@ -40,6 +40,30 @@ that move underneath you without your having edited anything.
   neither was reachable from outside the machine; this closes them anyway.
   Build-time tools moved too: `cross-spawn` 7.1.2, `tar` 7.5.24,
   `typescript-eslint` 8.74.0.
+- **Every agent Build Studio starts carries `BUILD_STUDIO_AGENT` in its
+  environment** (workflow agents, drafts, interviews, Execution-tab runs,
+  one-shot runs). It names the project, the run and the agent, and is how the
+  browser cleanup below tells an agent's browser from yours. The
+  `qa-browser-testing` skill now says this cleanup is a safety net, that
+  agents still close their own session, and not to use `close-all`, which
+  reaches sessions that are not the agent's, the owner's included.
+
+### Fixed
+
+- **Browsers an agent opened with `playwright-cli` no longer run on for days
+  after it.** Each `playwright-cli` session is a detached daemon with a
+  headless Chrome below it; when an agent forgot `playwright-cli close`, or was
+  killed first, both stayed, and `playwright-cli list`/`close-all` run from
+  another folder could not see them (one project had three, alive for two and
+  a half days). Build Studio now closes the sessions an agent opened when the
+  agent reports, is relaunched, or its run completes or is stopped; when a
+  draft, interview or Execution-tab run ends; and, every two minutes, any
+  whose agent is no longer running. It sends `playwright-cli close` first (only
+  when the session registry provably points at that agent's daemon), then
+  SIGTERM, then SIGKILL, including leftover browser processes. Only processes
+  carrying the project's `BUILD_STUDIO_AGENT` marker are touched: your own
+  sessions and the Claude in Chrome browser are not. What was closed is written
+  to the run's log (`tmp/logs/workflow-<id>.md`) and the project-server log.
 
 ### Known issues
 
@@ -51,11 +75,23 @@ that move underneath you without your having edited anything.
 ### Upgrade steps
 
 **In Build Studio** — run `npm install`, then rebuild the hub and run the full
-inject, then restart the app.
+inject, then restart the app. (The browser cleanup is project-server code
+only; on its own it would need just `node inject-resources.js --sync-only` and
+a restart. Agents launched before the restart carry no marker, so their
+browsers are not closed.)
 
 **In each managed project** — nothing required. To make owned runs the
 default, add `execution: { default_chain: owned }` to that project's
-`.build-studio/config.yaml`.
+`.build-studio/config.yaml`. Optional, for the new skill wording (init is the
+only step that writes Build Studio's skills into a project):
+`cp <build-studio>/templates/default/.claude/skills/qa-browser-testing/SKILL.md <project>/.claude/skills/qa-browser-testing/SKILL.md`
+
+### Notes for forks
+
+- **Launch an agent with the `BUILD_STUDIO_AGENT` marker** if you add a new
+  way to start one (`lib/agent-browsers.js`: `envLine` in a start script,
+  `envPrefix` before a command typed into a pane, or the env of a direct
+  spawn). An unmarked agent's browsers are never closed.
 
 ## 2026-12-03 — Approvals the build waits on are asked for before it starts
 

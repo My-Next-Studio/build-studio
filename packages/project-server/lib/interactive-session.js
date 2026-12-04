@@ -31,6 +31,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { buildDraftCommand } = require('./drafting');
 const { findDraftSessionId } = require('./draft-session-id');
+const agentBrowsers = require('./agent-browsers');
 const {
   resolveStepLaunchSettings, canPinSession, canResumeSession, sessionPinFlag, sessionResumeFlag,
 } = require('@build-studio/shared/cli');
@@ -64,7 +65,10 @@ function launchSession({ config, tmuxOps, spec, prior = null, findSessionId = fi
   fs.writeFileSync(promptFile, resuming ? spec.resumePrompt : spec.prompt, 'utf8');
 
   const target = tmuxOps.ensureWindow(spec.sessionName, spec.window, cwd);
-  tmuxOps.sendKeys(target, `cd '${cwd}' && ${buildDraftCommand({
+  // Marks the CLI and what it starts, so the Playwright browsers it opens are
+  // closed when the session ends (agent-browsers.js).
+  const browserMarker = agentBrowsers.tmuxAgentMarker({ projectRoot: config.projectRoot, sessionName: spec.sessionName, window: spec.window });
+  tmuxOps.sendKeys(target, `cd '${cwd}' && ${agentBrowsers.envPrefix(browserMarker)}${buildDraftCommand({
     cli,
     modelFlag: launch.modelFlag,
     effortFlag: launch.effortFlag,
@@ -150,10 +154,20 @@ function stopAgent({ tmuxOps, target, cwd, schedule = setTimeout }) {
 }
 
 /**
+ * Close the Playwright browsers the agent in `sessionName:window` opened.
+ * Returns at once; the close runs in the background and never throws.
+ */
+function closeBrowsersOf({ config, sessionName, window, reason = 'session ended', closeLater = agentBrowsers.closeAgentBrowsersLater }) {
+  if (!config || !config.projectRoot || !sessionName || !window) return;
+  const marker = agentBrowsers.tmuxAgentMarker({ projectRoot: config.projectRoot, sessionName, window });
+  closeLater({ projectRoot: config.projectRoot, reason: `${sessionName}:${window} ${reason}`, match: (m) => m.value === marker });
+}
+
+/**
  * Stop the agent, keeping the conversation resumable. Reads a Codex/OpenCode
  * id back first, so a later Start resumes without another lookup.
  */
-function endSession({ session, config, tmuxOps, marker, findSessionId = findDraftSessionId, schedule = setTimeout }) {
+function endSession({ session, config, tmuxOps, marker, findSessionId = findDraftSessionId, schedule = setTimeout, closeLater = agentBrowsers.closeAgentBrowsersLater }) {
   if (!session) return session;
   const cwd = session.cwd || config.projectRoot;
   let cliSessionId = session.cliSessionId || null;
@@ -165,7 +179,8 @@ function endSession({ session, config, tmuxOps, marker, findSessionId = findDraf
   try {
     stopAgent({ tmuxOps, target: `${session.sessionName}:${session.window}`, cwd, schedule });
   } catch (_) { /* best effort: the window may already be gone */ }
+  closeBrowsersOf({ config, sessionName: session.sessionName, window: session.window, closeLater });
   return { ...session, cliSessionId, endedAt: new Date().toISOString() };
 }
 
-module.exports = { sanitize, launchSession, sessionLive, targetLive, stopAgent, endSession, EXIT_GRACE_MS, INTERRUPT_GRACE_MS };
+module.exports = { sanitize, launchSession, sessionLive, targetLive, stopAgent, endSession, closeBrowsersOf, EXIT_GRACE_MS, INTERRUPT_GRACE_MS };

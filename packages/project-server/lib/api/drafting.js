@@ -17,7 +17,8 @@ const {
   resolveStepLaunchSettings, canPinSession, canResumeSession, sessionPinFlag, sessionResumeFlag,
 } = require('@build-studio/shared/cli');
 const { findDraftSessionId } = require('../draft-session-id');
-const { stopAgent } = require('../interactive-session');
+const { stopAgent, closeBrowsersOf } = require('../interactive-session');
+const agentBrowsers = require('../agent-browsers');
 const { readItem, refreshBacklogIndex } = require('../backlog');
 const agentSkills = require('../agent-skills');
 const { syncAgentSkillLinks } = require('../agent-skill-links');
@@ -157,6 +158,7 @@ function createDraftingRouter(config, state, tmuxOps, {
     // Draft resumes it without another lookup.
     const cliSessionId = sessionIdOf(session);
     if (!pid) {
+      closeBrowsersOf({ config, sessionName: state.sessionName, window: session.window });
       saveDraftState(config.statePath, { ...state, session: { ...session, cliSessionId, endedAt: new Date().toISOString() } });
       const commit = await commitDrafts(session);
       return res.json({ ok: true, alreadyEnded: true, resumable: !!cliSessionId, commit });
@@ -173,6 +175,7 @@ function createDraftingRouter(config, state, tmuxOps, {
     } catch (e) {
       return res.status(500).json({ error: `could not close the session: ${e.message}` });
     }
+    closeBrowsersOf({ config, sessionName: state.sessionName, window: session.window });
     saveDraftState(config.statePath, {
       ...state,
       session: { ...session, cliSessionId, endedAt: new Date().toISOString() },
@@ -416,7 +419,9 @@ function createDraftingRouter(config, state, tmuxOps, {
     const logFile = config.logsPath ? path.join(config.logsPath, `${windowName}.log`) : null;
     try {
       const t = tmuxOps.ensureWindow(sessionName, windowName, projectRoot);
-      tmuxOps.sendKeys(t, `cd '${projectRoot}' && ${buildDraftCommand({
+      // Marks the CLI so the browsers it opens are closed when it ends (agent-browsers.js).
+      const browserMarker = agentBrowsers.tmuxAgentMarker({ projectRoot, sessionName, window: windowName });
+      tmuxOps.sendKeys(t, `cd '${projectRoot}' && ${agentBrowsers.envPrefix(browserMarker)}${buildDraftCommand({
         cli,
         modelFlag: launch.modelFlag,
         effortFlag: launch.effortFlag,

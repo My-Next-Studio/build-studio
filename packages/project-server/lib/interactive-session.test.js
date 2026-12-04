@@ -73,3 +73,38 @@ test('an agent that survives everything has its window closed', () => {
   while (c.runNext()) { /* drain */ }
   assert.deepEqual(p.calls, [['sendKeys', '/exit'], ['sendKeysRaw', 'Escape', 'C-c', 'C-c'], ['kill']]);
 });
+
+// ─── Browsers the agent opens (agent-browsers.js) ────────────────────────────
+
+const agentBrowsers = require('./agent-browsers');
+const { launchSession, endSession } = require('./interactive-session');
+
+test('a launched session marks its CLI, and ending it closes that CLI\'s browsers only', () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'interactive-browsers-'));
+  try {
+    const sent = [];
+    const tmuxOps = {
+      ensureWindow: (s, w) => `${s}:${w}`,
+      sendKeys: (t, cmd) => sent.push(cmd),
+      panePid: () => null,
+    };
+    const config = { projectRoot: root, cli: { default: 'claude' } };
+    const spec = { stepKey: 'owner_interview', sessionName: 'kickoff-my.project', window: 'interview', marker: 'm', prompt: 'hi', resumePrompt: 'again' };
+    const session = launchSession({ config, tmuxOps, spec });
+    const own = agentBrowsers.tmuxAgentMarker({ projectRoot: root, sessionName: 'kickoff-my.project', window: 'interview' });
+    assert.ok(sent[0].includes(` && BUILD_STUDIO_AGENT=${own} claude`), sent[0]);
+
+    const closes = [];
+    endSession({ session, config, tmuxOps, marker: 'm', schedule: clock().schedule, closeLater: (o) => closes.push(o) });
+    assert.equal(closes.length, 1);
+    assert.equal(closes[0].projectRoot, root);
+    assert.equal(closes[0].match(agentBrowsers.parseMarker(own)), true);
+    const other = agentBrowsers.tmuxAgentMarker({ projectRoot: root, sessionName: 'kickoff-my.project', window: 'decisions' });
+    assert.equal(closes[0].match(agentBrowsers.parseMarker(other)), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
