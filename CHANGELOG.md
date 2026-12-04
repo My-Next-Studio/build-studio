@@ -21,6 +21,32 @@ that move underneath you without your having edited anything.
 
 ---
 
+## 2026-12-04 — Dependency security updates
+
+### Changed
+
+- **Next.js 16.4.3 → 16.5.0 (hub) and `ws` 8.21.1 → 8.23.1 (project-server)**,
+  for published advisories (Next's `use cache` and image-optimization issues;
+  a `ws` memory-exhaustion DoS through pong replies). The hub uses none of the
+  affected cache features and the project-server listens on 127.0.0.1, so
+  neither was reachable from outside the machine; this closes them anyway.
+  Build-time tools moved too: `cross-spawn` 7.1.2, `tar` 7.5.24,
+  `typescript-eslint` 8.74.0.
+
+### Known issues
+
+- `npm audit` still lists `tar` (≤ 8.0.1) and `minimatch` inside
+  `electron-builder`. Both run only while packaging the app, on archives and
+  globs of our own; the only fix npm offers is a downgrade to
+  `electron-builder` 25. Left until `electron-builder` moves.
+
+### Upgrade steps
+
+**In Build Studio** — run `npm install`, then rebuild the hub and run the full
+inject, then restart the app.
+
+**In each managed project** — nothing to do.
+
 ## 2026-12-03 — Approvals the build waits on are asked for before it starts
 
 ### Changed
