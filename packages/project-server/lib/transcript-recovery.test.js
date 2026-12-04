@@ -186,3 +186,36 @@ test('report shapes: step markers, report headings, a tasks block, or substantia
   assert.ok(looksLikeReport('word '.repeat(200)));
   assert.equal(looksLikeReport('Done — tests pass.'), false);
 });
+
+// ─── A conversation with the owner (phoclub PHO-134, 2026-12-03) ─────────────
+
+const { extractOwnerConversation, readOwnerConversation } = require('./transcript-recovery');
+const toolCall = (id, name) => line({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input: {} }] } });
+const toolResult = (id, extra = {}) => line({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'x', ...extra }] } });
+
+test('"Chat about this" then a question back is a conversation with the owner', () => {
+  const t = toolCall('b1', 'Bash') + toolResult('b1')
+    + toolCall('q1', 'AskUserQuestion') + toolResult('q1', { is_error: true })
+    + assistantText('I built it, but stopped before reporting.\nWhat do you want to clarify about it?\n- **Passed:** npm run check');
+  assert.deepEqual(extractOwnerConversation(t), { question: 'What do you want to clarify about it?' });
+});
+
+test('an answered question the agent then works on is not a conversation', () => {
+  const t = toolCall('q1', 'AskUserQuestion') + toolResult('q1')
+    + assistantText('Restarting the server.') + toolCall('b2', 'Bash') + toolResult('b2')
+    + assistantText('**All issues addressed:** yes');
+  assert.equal(extractOwnerConversation(t), null);
+});
+
+test('a turn that ends after an ordinary tool is not a conversation', () => {
+  assert.equal(extractOwnerConversation(toolCall('b1', 'Bash') + toolResult('b1') + assistantText('Done?')), null);
+  assert.equal(extractOwnerConversation(''), null);
+});
+
+test('a codex agent is never in a conversation; a claude agent is read from its transcript', () => {
+  assert.equal(readOwnerConversation({ cli: 'codex', cliSessionId: 's1' }), null);
+  const home = fakeHome([['-proj', 's2.jsonl', toolCall('q1', 'AskUserQuestion') + toolResult('q1', { is_error: true }) + assistantText('What should change?')]]);
+  try {
+    assert.deepEqual(readOwnerConversation({ cli: 'claude', cliSessionId: 's2', agentCwd: '/proj' }, { home }), { question: 'What should change?' });
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});

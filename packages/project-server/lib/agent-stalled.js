@@ -287,6 +287,7 @@ function classifyNonInteractive({ cli, idleMs, modelLastActivityMs, now, modelSt
 function classifyStalledAgent({
   paneText, idleMs, hasFeedback, hasRecoverableReport = false, waitConfirmMs = 2 * 60 * 1000,
   cli = null, modelLastActivityMs = null, now = Date.now(), modelStallMs = MODEL_STALL_MS,
+  ownerConversation = null,
 }) {
   if (hasFeedback) return null;               // it reported; nothing to see
   const text = String(paneText || '');
@@ -344,6 +345,21 @@ function classifyStalledAgent({
       title: 'An agent is waiting for your decision',
       detail: 'The agent asked a question and is holding at its own prompt. It has not finished — its context and any uncommitted work are intact, and it will wait indefinitely.',
       action: 'Open that agent\'s terminal and answer it. Do NOT recover or relaunch — recovering posts a partial report as the step result, and relaunching discards its context and any uncommitted work.',
+    };
+  }
+
+  // 2b. In a conversation with the owner, at its plain prompt: the owner chose
+  //     "Chat about this" on the agent's question and it asked back
+  //     (transcript-recovery.js extractOwnerConversation). Same standing as a
+  //     dialog, and ahead of the recoverable report for the same reason: what
+  //     it said last is often report-shaped (phoclub PHO-134, 2026-12-03).
+  if (ownerConversation) {
+    return {
+      reason: 'awaiting_decision',
+      ...(ownerConversation.question ? { question: ownerConversation.question } : {}),
+      title: 'An agent is waiting for your answer',
+      detail: 'The agent asked you a question, you chose to talk it over, and it is waiting at its prompt for your reply. It has not finished — its context and any uncommitted work are intact, and it will wait indefinitely.',
+      action: 'Open that agent\'s terminal and reply there. Do NOT recover or relaunch — recovering posts a partial report as the step result, and relaunching discards its context and any uncommitted work.',
     };
   }
 

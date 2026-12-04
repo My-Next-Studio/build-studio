@@ -117,6 +117,71 @@ function extractFinalAssistantText(jsonlText) {
 }
 
 /**
+ * Is the agent in a conversation with the owner?
+ *
+ * True when the last tool result in the transcript answers the agent's own
+ * question to the person (AskUserQuestion), and the agent has used no tool
+ * since: it has only talked back. That is the shape of "Chat about this": the
+ * owner declined to pick an option, the agent asked what to clarify, and its
+ * turn ended. The pane then looks exactly like an agent that finished and
+ * forgot to report, and the overseer typed the report reminder into the
+ * conversation six seconds later; the agent obeyed and the run moved on
+ * without the owner's answer (phoclub PHO-134, 2026-12-03).
+ *
+ * An answered question the agent then works on is followed by tool calls, so
+ * it does not count.
+ *
+ * @param {string} jsonlText raw transcript contents
+ * @returns {null|{question: string}} what the agent said last, shortened
+ */
+function extractOwnerConversation(jsonlText) {
+  const askIds = new Set();
+  let open = false;
+  let said = '';
+  for (const line of String(jsonlText || '').split('\n')) {
+    const t = line.trim();
+    if (!t) continue;
+    let row;
+    try { row = JSON.parse(t); } catch (_) { continue; }
+    const content = row && row.message && row.message.content;
+    if (!Array.isArray(content)) continue;
+    for (const block of content) {
+      if (!block) continue;
+      if (row.type === 'assistant' && block.type === 'tool_use') {
+        if (block.name === 'AskUserQuestion') askIds.add(block.id);
+        open = false;
+        said = '';
+      } else if (row.type === 'user' && block.type === 'tool_result') {
+        open = askIds.has(block.tool_use_id);
+        said = '';
+      } else if (row.type === 'assistant' && block.type === 'text' && open && block.text.trim()) {
+        said = block.text;
+      }
+    }
+  }
+  if (!open) return null;
+  return { question: shortQuestion(said) };
+}
+
+/** The line of `text` that asks, else its opening, kept short for a banner. */
+function shortQuestion(text) {
+  const lines = String(text || '').split('\n').map((l) => l.trim()).filter(Boolean);
+  const asking = lines.find((l) => l.includes('?')) || lines[0] || '';
+  return asking.length > 400 ? `${asking.slice(0, 399)}…` : asking;
+}
+
+/**
+ * Whether a Claude agent is talking with the owner (extractOwnerConversation).
+ * Codex agents run without a person at their prompt, so never.
+ */
+function readOwnerConversation(agent, opts = {}) {
+  if (!agent || agent.cli === 'codex' || !agent.cliSessionId) return null;
+  const file = findTranscript(agent.cliSessionId, agent.agentCwd, opts);
+  if (!file) return null;
+  try { return extractOwnerConversation(fs.readFileSync(file, 'utf8')); } catch (_) { return null; }
+}
+
+/**
  * The closing message of a Codex session, from its rollout.
  *
  * `task_complete` carries the turn's final message as `last_agent_message`;
@@ -241,5 +306,6 @@ const REPORT_SHADOW_QUESTIONS_VERSION = 1;
 module.exports = {
   projectsRoot, slugCandidates, findTranscript, extractFinalAssistantText, extractCodexFinalMessage,
   recoverAgentOutput, readFinalAssistantText, looksLikeReport,
+  extractOwnerConversation, readOwnerConversation,
   REPORT_SHADOW_QUESTIONS, REPORT_SHADOW_QUESTIONS_VERSION,
 };

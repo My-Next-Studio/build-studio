@@ -396,3 +396,23 @@ test('lastTurnEnded: the latest of several turn-end lines decides', () => {
   const { lastTurnEnded } = require('./agent-stalled');
   assert.equal(lastTurnEnded(`✻ Worked for 1m\n\n❯ continue\n\n⏺ Posted the feedback.\n\n✻ Worked for 12s\n\n${COMPOSER}`), true);
 });
+
+// ─── "Chat about this": a conversation with the owner (phoclub PHO-134, 2026-12-03)
+//
+// The owner declined the agent's options to talk it over; the agent asked back
+// and its turn ended at a plain prompt, after a report-shaped message.
+
+test('an agent talking with the owner waits for them, ahead of a recoverable report', () => {
+  const v = classifyStalledAgent({
+    paneText: WAITING, idleMs: LONG, hasFeedback: false, hasRecoverableReport: true,
+    ownerConversation: { question: 'What do you want to clarify about it?' },
+  });
+  assert.equal(v.reason, 'awaiting_decision');
+  assert.equal(v.question, 'What do you want to clarify about it?');
+  assert.match(v.action, /reply there/);
+});
+
+test('without the conversation, the same pane still reads as finished but not reported', () => {
+  const v = classifyStalledAgent({ paneText: WAITING, idleMs: LONG, hasFeedback: false, hasRecoverableReport: true });
+  assert.equal(v.reason, 'finished_not_reported');
+});

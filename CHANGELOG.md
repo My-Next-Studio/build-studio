@@ -40,6 +40,14 @@ that move underneath you without your having edited anything.
 
 ### Fixed
 
+- **Choosing "Chat about this" on an agent's question no longer lets the run
+  move on without you.** The agent's turn ended while it waited for your reply,
+  and the overseer took that for a finished agent that forgot to report: it
+  typed the report reminder into the conversation, the agent reported, and the
+  run advanced with your question unanswered. Build Studio now reads the
+  agent's transcript: when its last question went to you and it has used no
+  tool since, it is not nudged, and the hub shows it as waiting for your
+  answer.
 - **QA's list of existing test files no longer includes worktrees inside the
   project** (`.claude/worktrees/`, `.worktrees/`). A stale worktree's copies
   filled the whole sample QA was shown, so it read old files instead of the

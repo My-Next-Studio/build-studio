@@ -13,6 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const { hasBackgroundWork, lastTurnEnded } = require('./agent-stalled');
 const { inResumeGrace } = require('./agent-recovery');
+const { readOwnerConversation } = require('./transcript-recovery');
 
 const CHECK_INTERVAL_MS = 15_000;
 const STALL_THRESHOLD_MS = 10 * 60 * 1000; // 10 min — agent stall warning
@@ -265,6 +266,11 @@ function createOverseer(config, state, broadcast) {
       // told a dev agent mid-test-suite that its output "looks complete"
       // (fazon FAZ-376, 2026-10-05). See agent-stalled.js hasBackgroundWork.
       if (hasBackgroundWork(pane)) return;
+      // Its last question went to the owner, who is still answering ("Chat
+      // about this"): the turn ended because the agent is waiting on them, not
+      // because it finished (phoclub PHO-134, 2026-12-03). The watchdog shows
+      // it as waiting for the owner instead.
+      if (readOwnerConversation(agent)) return;
       candidates.push({ agent, stepLabel });
     }
 

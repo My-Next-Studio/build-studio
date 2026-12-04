@@ -972,6 +972,7 @@ function startServer(projectRoot, opts = {}) {
                 cli: agent.cli || null,
                 modelLastActivityMs,
                 now,
+                ownerConversation: transcriptRecovery.readOwnerConversation(agent),
               });
               if (stalled) {
                 if (agent.stalledReason !== stalled.reason
