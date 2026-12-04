@@ -44,6 +44,7 @@ const mergeGateFix = require('../merge-gate-fix');
 const gateAck = require('../gate-ack');
 const claudeUsage = require('../claude-usage');
 const runCostLib = require('../run-cost');
+const owned = require('../owned-execution');
 const { syncAgentSkillLinks } = require('../agent-skill-links');
 const { extractFixPlan, checkFeedbackContract, rejectionOutcome, MAX_REJECTIONS } = require('../plan-contract');
 const { assertInside } = require('../path-guard');
@@ -375,7 +376,8 @@ function stepSequence(wf, config) {
   if (wf && wf.type === 'kickoff') return (config && config.workflow && config.workflow.kickoff) || [];
   if (wf && wf.type === 'onboarding') return (config && config.workflow && config.workflow.onboarding) || [];
   if (wf && wf.type === 'scaffold') return SCAFFOLD_STEPS.slice();
-  // A lean run has its own fixed sequence, whatever the project's preset says.
+  // A lean or owned run has its own fixed sequence, whatever the project's preset says.
+  if (owned.isOwned(wf)) return owned.OWNED_EXECUTION_STEPS.slice();
   if (lean.isLean(wf)) return lean.LEAN_EXECUTION_STEPS.slice();
   return withOwnerChecks((config && config.workflow && config.workflow.execution) || []);
 }
@@ -2223,10 +2225,14 @@ ${EFFICIENCY_INSTRUCTIONS}`,
     }
   }
 
-  function launchWorkflowAgents(wf, agents, { useWorktrees = false, allowAll = true, cwd = projectRoot, stepKey = null, feedbackPath = '/api/workflow/feedback' } = {}) {
+  function launchWorkflowAgents(wf, agents, { useWorktrees = false, allowAll = true, cwd = projectRoot, stepKey = null, settingsStep = null, feedbackPath = '/api/workflow/feedback' } = {}) {
     // Needed before the CLI probe below, which now checks the one CLI this
     // step resolves to rather than one per agent role.
     const resolvedStep = stepKey || wf.currentStep;
+    // The step whose CLI, model and effort the agents launch with. Usually the
+    // step itself; an owned run's qa_tests borrows qa_validation's, so QA writes
+    // its tests on the model that validates. Feedback still reports to the step.
+    const launchStep = settingsStep || resolvedStep;
     // No model in this line on purpose: each agent resolves its own CLI, model
     // and effort in the loop below (a step's agents can differ), and each is
     // logged with its provenance there. A single step-level model here was an
@@ -2280,7 +2286,7 @@ ${EFFICIENCY_INSTRUCTIONS}`,
       opencode: 'Install with `brew install anomalyco/tap/opencode` (or see opencode.ai) and verify `which opencode` from a normal shell.',
     };
     // One CLI per step now, not one per role — probe that.
-    const neededClis = new Set([resolveStepLaunchSettings(resolvedStep, wf, config.cli, config.step_groups).cli]);
+    const neededClis = new Set([resolveStepLaunchSettings(launchStep, wf, config.cli, config.step_groups).cli]);
 
     let cliError = null;
     for (const cli of neededClis) {
@@ -2345,18 +2351,18 @@ ${EFFICIENCY_INSTRUCTIONS}`,
     //
     // Kept RAW here — each entry is narrowed to the agent's own CLI inside the
     // loop below, since a step can carry a per-CLI map.
-    const runModelEntry = (wf.stepModelOverrides && wf.stepModelOverrides[resolvedStep]) || null;
-    const stepModelEntry = (config.projectStepModels && config.projectStepModels[resolvedStep]) || null;
-    const presetModelEntry = (config.presetStepModels && config.presetStepModels[resolvedStep]) || null;
+    const runModelEntry = (wf.stepModelOverrides && wf.stepModelOverrides[launchStep]) || null;
+    const stepModelEntry = (config.projectStepModels && config.projectStepModels[launchStep]) || null;
+    const presetModelEntry = (config.presetStepModels && config.presetStepModels[launchStep]) || null;
     // Effort level for the agent's reasoning depth. Valid values: low, medium,
     // high (default), xhigh, max. Configure via `step_efforts: {
     // task_execution: xhigh }` for per-step control, or `agent_defaults.effort`
     // for a global default. The token vocabulary is shared by all three CLIs,
     // so a bare value applies to whichever one the step's agents land on. See
     // docs/experiments/prd-009-orchestration-model-matrix.md.
-    const runEffortEntry = (wf.stepEffortOverrides && wf.stepEffortOverrides[resolvedStep]) || null;
-    const stepEffortEntry = (config.projectStepEfforts && config.projectStepEfforts[resolvedStep]) || null;
-    const presetEffortEntry = (config.presetStepEfforts && config.presetStepEfforts[resolvedStep]) || null;
+    const runEffortEntry = (wf.stepEffortOverrides && wf.stepEffortOverrides[launchStep]) || null;
+    const stepEffortEntry = (config.projectStepEfforts && config.projectStepEfforts[launchStep]) || null;
+    const presetEffortEntry = (config.presetStepEfforts && config.presetStepEfforts[launchStep]) || null;
 
     for (const agent of agents) {
       const branch = agent.branch;
@@ -2400,11 +2406,19 @@ ${EFFICIENCY_INSTRUCTIONS}`,
       // every other step still wants the full cross-role history.
       const history = agent.historyOverride !== undefined ? agent.historyOverride : buildFeedbackHistory(wf);
 
-      // Inject known learnings for this role, scored by relevance to current task
+      // Injected learnings were retired on 2026-12-02 (docs/plans/owned-execution.md):
+      // two months of self-reported use could not show that runs got better.
+      // A project can still opt in with learnings.enabled: true. In their place
+      // builders and reviewers of the execution-type runs get the few rules
+      // that were applied most, from the ownership contract (an owned run has
+      // them in its contract section already).
       const taskDesc = `${wf.input || ''} ${agent.instruction || ''}`;
-      const learningsResult = (config.learnings && config.learnings.enabled === false)
-        ? { text: '', injected: [] }
-        : buildLearningsContext(agent.role, taskDesc);
+      const learningsResult = (config.learnings && config.learnings.enabled === true)
+        ? buildLearningsContext(agent.role, taskDesc)
+        : {
+          text: ['execution', 'bugfix', 'reconcile'].includes(wf.type) && !owned.isOwned(wf) ? owned.defectRulesFor(agent.role) : '',
+          injected: [],
+        };
 
       // Which CLI / model / effort this agent launches with — shared pure
       // resolver (also unit-tested), with the per-step overrides layered on
@@ -2413,7 +2427,7 @@ ${EFFICIENCY_INSTRUCTIONS}`,
       // does the same kind of work and now shares one setting. (Under the old
       // per-role slots the six agents of a `reviewing` round were split across
       // two slots purely because one of them was named Security.)
-      const launch = resolveStepLaunchSettings(resolvedStep, wf, config.cli, config.step_groups);
+      const launch = resolveStepLaunchSettings(launchStep, wf, config.cli, config.step_groups);
       const agentCli = launch.cli;
       const runModel = resolveStepModelForCli(runModelEntry, agentCli);
       const runEffort = resolveStepEffortForCli(runEffortEntry, agentCli);
@@ -3587,18 +3601,26 @@ ${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}codex exec resume${da
     // the correct timeline per project (e.g. static-site projects don't have
     // device_testing, iOS projects do). The UI previously used a hardcoded
     // full step list which showed steps that this project never runs.
+    // capture_learnings stays in the sequences, because merge_to_main hands
+    // off to it by name, but with learnings retired it only skips itself, so
+    // the hub's timeline does not show it (an owned run, 2026-12-03, listed a
+    // step that can never run). A project that opted back in sees it.
+    const learningsOn = !!(config.learnings && config.learnings.enabled === true);
+    const shown = (steps) => (learningsOn ? steps : steps.filter((k) => k !== 'capture_learnings'));
     const projectWorkflowSteps = config.workflow ? {
       kickoff: config.workflow.kickoff || [],
       review: config.workflow.review || [],
-      execution: withOwnerChecks(config.workflow.execution || []),
+      execution: shown(withOwnerChecks(config.workflow.execution || [])),
       onboarding: config.workflow.onboarding || [],
       // Resolved server-side (config.workflow.bugfix override or DEFAULT_BUGFIX_STEPS)
       // so the hub can render the bugfix timeline the same way it does the others.
-      bugfix: bugfixSequence(config),
+      bugfix: shown(bugfixSequence(config)),
       // The lean trial preset's fixed sequence, for a run with preset: lean.
-      lean: lean.LEAN_EXECUTION_STEPS.slice(),
+      lean: shown(lean.LEAN_EXECUTION_STEPS.slice()),
+      // The owned chain's fixed sequence, for a run with preset: owned.
+      owned: shown(owned.OWNED_EXECUTION_STEPS.slice()),
       // A reconcile run's verify-and-merge sequence, for the active run's tier.
-      reconcile: reconcileSequence(config, wf),
+      reconcile: shown(reconcileSequence(config, wf)),
     } : null;
     // Owner-gated AC checklist — surfaced informationally in demo_review (not
     // persisted; recomputed on every fetch from ac_verification's feedback, so
@@ -4237,7 +4259,8 @@ ${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}codex exec resume${da
           task_execution: { completedTasks: [] },
         };
         const MANUAL_GATES = new Set(['merge_for_review', 'demo_review', 'merge_to_main']);
-        const executionSequence = runPreset === lean.LEAN_PRESET ? lean.LEAN_EXECUTION_STEPS : withOwnerChecks((config.workflow && config.workflow.execution) || [
+        const executionSequence = runPreset === lean.OWNED_PRESET ? owned.OWNED_EXECUTION_STEPS
+          : runPreset === lean.LEAN_PRESET ? lean.LEAN_EXECUTION_STEPS : withOwnerChecks((config.workflow && config.workflow.execution) || [
           'qa_tests', 'planning', 'task_execution', 'merge_for_review',
           'coverage_matrix', 'qa_validation', 'ac_verification', 'security_audit',
           'final_review', 'demo_review', 'merge_to_main', 'capture_learnings',
@@ -5784,7 +5807,13 @@ ${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}codex exec resume${da
     const goalContext = useGoalHarness
       ? `\n\n## GOAL HARNESS — /goal IS ARMED ON THIS SESSION\nShortly after this session starts, the dashboard sets a native /goal objective on it:\n\n> ${goalCondition}\n\nClaude Code re-checks that objective after every response and keeps the session working until it is met — declaring "done" early will not end the session. Two consequences for how you work:\n${testRequirement.guidance}\n- Your feedback POST must include a per-AC evidence table: \`| AC | Implemented | Tested | Evidence |\`, one row per acceptance criterion, with the test name or commit as evidence.`
       : '';
-    const leanContext = lean.isLean(wf)
+    const leanContext = owned.isOwned(wf)
+      ? owned.ownedBuilderSection({
+        prdPath, testClause: testRequirement.goalClause,
+        testGuidance: useGoalHarness ? '' : testRequirement.guidance,
+        testPlan: owned.testPlanFrom(wf),
+      })
+      : lean.isLean(wf)
       ? lean.leanBuilderSection({
         prdPath, testClause: testRequirement.goalClause,
         // The goal-harness section already carries the guidance when it is armed.
@@ -5829,8 +5858,9 @@ ACs covered: ${(task.acs_covered || []).join(', ') || 'see task description'}
 ${taskIdx > 0 ? `Tasks 1–${taskIdx} are already implemented and committed. Your task builds on that work.` : 'This is the first task.'}
 
 ## SCOPE — CRITICAL
-Only implement what this task describes. Do NOT implement other tasks.
-Do NOT refactor code outside this task scope.
+${owned.isOwned(wf)
+  ? 'Build this feature and own the code it touches: refactor within reach of the feature as the ownership section below describes. Anything beyond that is a follow-up, not part of this task.'
+  : 'Only implement what this task describes. Do NOT implement other tasks.\nDo NOT refactor code outside this task scope.'}
 
 ${suiteGuardrail.BUILD_RULE}${companionContext}${designContext}${screenshotContext}${testImpactContext}${goalContext}${leanContext}
 
@@ -8244,10 +8274,18 @@ ${testFileList.slice(0, 30).map(f => `- ${f}`).join('\n')}${testFileList.length 
       const qaArchNote = fs.existsSync(path.join(projectRoot, 'ARCHITECTURE.md'))
         ? `\nBefore exploring the codebase, read ARCHITECTURE.md at the repo root — the maintained component map, guardrails, and test-infrastructure notes. Don't re-derive what it already tells you.\n`
         : '';
+      // An owned run: QA writes the acceptance tests into the suite it owns
+      // (owned-execution.js), with the same paid-endpoint rule as below.
+      const ownedQaInstruction = owned.isOwned(wf)
+        ? owned.ownedQaTestsInstruction({
+          prdPath: wf.prdPath, skill, archNote: qaArchNote, testInventory, iosGuidance: qaIosGuidance,
+          paidEndpointNote: `\n- **A test file that names a paid endpoint (${PAID_LLM_ENDPOINTS.source.split('|').map(h => h.replace(/\\\./g, '.')).join(', ')}) without requesting it** (asserted on a stubbed fetch's call args, asserted as rejected by a guard, or used as a source-scan pattern) needs an \`@llm-url-fixture\` comment at the top saying which. Without it the approve gate refuses the whole step.`,
+        })
+        : null;
       const qaAgent = [{
         role: 'QA', window: 'qa-tests', status: 'pending', reportFeedback: true,
         branch: qaBranch,
-        instruction: `You are QA. Write test cases for the PRD. This runs BEFORE implementation — do NOT run the tests.
+        instruction: ownedQaInstruction || `You are QA. Write test cases for the PRD. This runs BEFORE implementation — do NOT run the tests.
 
 PRD path: ${wf.prdPath}
 Use the /${skill} skill.
@@ -8314,7 +8352,10 @@ DO NOT write integration/HTTP tests for:
 
 Report **Approved: yes** once every relevant cell has a test (or a justified MANUAL / EXISTING / out-of-scope). Note remaining gaps explicitly — the advisory coverage_matrix check after implementation will surface anything missed.`,
       }];
-      wf.steps.qa_tests = { status: 'running', agents: launchWorkflowAgents(wf, qaAgent, { useWorktrees: true }) };
+      // In an owned run QA writes the acceptance tests on the review group's
+      // agent, the same one that validates: the tests and the review come from
+      // the suite's owner, not from the builder's model.
+      wf.steps.qa_tests = { status: 'running', agents: launchWorkflowAgents(wf, qaAgent, { useWorktrees: true, ...(owned.isOwned(wf) ? { settingsStep: 'qa_validation' } : {}) }) };
       state.saveWorkflow(wf);
       return res.json({ workflow: wf });
     }
@@ -8485,6 +8526,11 @@ Report **Approved: yes** once every relevant cell has a test (or a justified MAN
       }
 
       wf.steps.qa_tests.status = 'completed';
+      // Where the acceptance tests landed, so validation can show what the
+      // build changed after them (owned-execution.js ownedReviewSection).
+      try {
+        wf.steps.qa_tests.acceptanceBase = require('child_process').execFileSync('git', ['rev-parse', 'HEAD'], { cwd: projectRoot, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
+      } catch (_) { /* no base: the review checks the tests by name instead */ }
       wf.steps.qa_tests.qualityWarnings = warnings.length > 0 ? warnings : undefined;
       wf.steps.qa_tests.violations = violations.length > 0 ? violations : undefined;
       wf.currentStep = 'planning';
@@ -8558,7 +8604,7 @@ Report **Approved: yes** once every relevant cell has a test (or a justified MAN
             id: 1,
             name: `Implement ${prdId} end-to-end`,
             title: `Implement ${prdId} end-to-end`,
-            description: lean.isLean(wf) ? lean.leanTaskDescription(wf.prdPath) : `Read the PRD in full at ${wf.prdPath}. Implement every acceptance criterion and surface the PRD specifies, in one pass. Use the pre-implementation tests at the project's test directory (committed before task_execution started) as your unit-test scaffolding — un-skip them as you implement the corresponding production code. Add UI / integration test coverage for any gesture / interaction ACs. Commit per logical chunk (per surface or per feature group is fine — your judgment on granularity); the dashboard's commit ribbon will show each commit as a milestone. When all ACs are implemented and the relevant test suite passes, POST feedback summarizing what you built, what's tested, and any residual concerns.`,
+            description: owned.isOwned(wf) ? owned.ownedTaskDescription(wf.prdPath) : lean.isLean(wf) ? lean.leanTaskDescription(wf.prdPath) : `Read the PRD in full at ${wf.prdPath}. Implement every acceptance criterion and surface the PRD specifies, in one pass. Use the pre-implementation tests at the project's test directory (committed before task_execution started) as your unit-test scaffolding — un-skip them as you implement the corresponding production code. Add UI / integration test coverage for any gesture / interaction ACs. Commit per logical chunk (per surface or per feature group is fine — your judgment on granularity); the dashboard's commit ribbon will show each commit as a milestone. When all ACs are implemented and the relevant test suite passes, POST feedback summarizing what you built, what's tested, and any residual concerns.`,
             roles: [monoBuilder.role],
             acs_covered: ['all'],
             dependencies: [],
@@ -9779,7 +9825,9 @@ xcodebuild test \\\\
 
       // A lean run has no other review: the same agent runs the suite and then
       // reviews the change (lean-execution.js). Every gate below is unchanged.
-      const qaHeader = lean.isLean(wf)
+      const qaHeader = owned.isOwned(wf)
+        ? owned.ownedReviewHeader({ testPlan: owned.testPlanFrom(wf) })
+        : lean.isLean(wf)
         ? lean.leanReviewHeader()
         : `## YOU ARE A TEST RUNNER — NOT A FIX AGENT — READ THIS FIRST
 
@@ -9820,10 +9868,16 @@ You are QA. **Your job is to RUN the test suite and report test outcomes — not
       if (lean.isLean(wf)) {
         let designFiles = [];
         try { designFiles = approvedDesignFiles(fs.readFileSync(path.join(projectRoot, wf.prdPath || ''), 'utf8')); } catch (_) {}
-        leanReview = lean.leanReviewSection({
-          prdPath: wf.prdPath, defaultBranch: wf.defaultBranch, round: wf.round || 1,
-          fixBase: wf.leanFixBase || null, designFiles,
-        });
+        leanReview = owned.isOwned(wf)
+          ? owned.ownedReviewSection({
+            prdPath: wf.prdPath, defaultBranch: wf.defaultBranch, round: wf.round || 1,
+            fixBase: wf.leanFixBase || null, designFiles,
+            acceptanceBase: (wf.steps.qa_tests && wf.steps.qa_tests.acceptanceBase) || null,
+          })
+          : lean.leanReviewSection({
+            prdPath: wf.prdPath, defaultBranch: wf.defaultBranch, round: wf.round || 1,
+            fixBase: wf.leanFixBase || null, designFiles,
+          });
       }
       const launchQaAgent = (suiteSection) => {
         const agents = [{ ...qaAgent[0], instruction: qaAgent[0].instruction + (suiteSection || '') + leanReview }];
@@ -10549,11 +10603,17 @@ Set **Approved: no** with **Blocking: N** when any BLOCKING finding exists; thos
       // standard failures-gated retrospective).
       const isBugfix = wf.type === 'bugfix';
       const bugfixSlip = isBugfix && !(config.learnings && config.learnings.bugfix_slip_analysis === false);
-      if ((config.learnings && config.learnings.auto_capture === false)
+      // Retired with injection (see launchWorkflowAgents): capture runs only in
+      // a project that opted back in with learnings.enabled: true.
+      const learningsRetired = !(config.learnings && config.learnings.enabled === true);
+      if (learningsRetired
+          || (config.learnings && config.learnings.auto_capture === false)
           || captureMode === 'off'
           || (captureMode === 'failures' && cleanRun && !bugfixSlip)) {
         wf.steps.capture_learnings.status = 'skipped';
-        wf.steps.capture_learnings.skipReason = captureMode === 'failures' && cleanRun
+        wf.steps.capture_learnings.skipReason = learningsRetired
+          ? 'learnings are retired (set learnings.enabled: true to capture them again)'
+          : captureMode === 'failures' && cleanRun
           ? 'clean run (no fix rounds, overrides, or gate trips) — nothing signal-bearing to capture'
           : 'learnings capture disabled by config';
         completeWithOwnerChecks(wf);
@@ -11187,7 +11247,9 @@ Before adding new entries, scan existing files in docs/learnings/:
 PRD path: ${wf.prdPath}
 ${wf.fixSource === 'merge_to_main'
   ? lean.leanMergeFixSection({ prdPath: wf.prdPath, gateOutput: leanTask.description, defaultBranch: wf.defaultBranch, round: wf.mergeFixRounds || 1, maxRounds: mergeGateFix.MAX_MERGE_FIX_ROUNDS })
-  : lean.leanFixSection({ prdPath: wf.prdPath, findings: leanTask.description, notes: leanTask.notes })}
+  : owned.isOwned(wf)
+    ? owned.ownedFixSection({ prdPath: wf.prdPath, findings: leanTask.description, notes: leanTask.notes })
+    : lean.leanFixSection({ prdPath: wf.prdPath, findings: leanTask.description, notes: leanTask.notes })}
 
 ${COMMIT_ON_CURRENT_BRANCH}
 

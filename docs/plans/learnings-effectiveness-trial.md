@@ -1,6 +1,10 @@
 # Plan: do injected learnings make runs better?
 
-> **Status: proposed 2026-10-08. Starts once the lean execution default has more mileage (see *When to start*).**
+> **Status: superseded 2026-12-02, never run.** Learnings were retired without
+> the comparison: see `owned-execution.md`, *Learnings retired*. Kept as the
+> record of how the question was framed, should a project opt back in.
+>
+> ~~Status: proposed 2026-10-08. Starts once the lean execution default has more mileage (see *When to start*).~~
 >
 > Owner request: decide whether the learnings feature is worth keeping. A
 > learning that stops a bug from recurring is one kind of value, but not the

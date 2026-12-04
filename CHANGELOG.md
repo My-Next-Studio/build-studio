@@ -21,6 +21,54 @@ that move underneath you without your having edited anything.
 
 ---
 
+## 2026-12-02 — The owned chain; learnings retired
+
+### Added
+
+- **A third execution chain, Owned**, next to Lean and Full, chosen per run
+  under *Chain* on the Workflow tab (or `preset: "owned"` on a start). QA owns
+  the test suite: it writes the acceptance tests first, into the existing
+  tests of the areas the feature touches, keeps a suite map at
+  `docs/qa/suite-map.md`, and validates with the planned suite rather than the
+  whole one. The builder owns the code it changes: it integrates the feature,
+  refactors within its reach in commits of their own, and may not edit QA's
+  tests. Both carry an ownership contract Build Studio puts into their prompts.
+  See `docs/plans/owned-execution.md`.
+- **Owned runs can build on Codex.** The builder orchestrates no subagents, so
+  the Lean chain's Claude-only rule does not apply. QA's acceptance-test step
+  runs on the Review group's agent; put the Review and Build groups on
+  different models.
+
+### Changed
+
+- **Learnings are no longer injected or captured.** Two months of data could
+  not show they made runs better. The *Known Learnings* block is gone from
+  prompts, and `capture_learnings` is skipped, saying why, and no longer
+  shown in the run's timeline. In their place,
+  builders and reviewers get a short fixed block of the rules that were
+  applied most. The library stays in each project's `docs/learnings/`.
+- **Lean and Full are unchanged otherwise.** Lean stays the default.
+
+### Upgrade steps
+
+**In Build Studio** — rebuild the hub and run the full inject, then restart
+the app (see 2026-11-30).
+
+**In each managed project** — nothing required. To keep learnings, set
+`learnings: { enabled: true }` in `.build-studio/config.yaml`. To try the owned
+chain, optionally add one line on ownership to the builder and QA role files in
+`.claude/commands/` (the prompt carries the full contract either way).
+
+### Notes for forks
+
+- `lib/owned-execution.js` holds the chain's prompts; `lib/ownership-contract.md`
+  is the one copy of the contract, looked up by `## Builder` and `## QA`.
+  `lean.isLean(wf)` is now true for owned runs too (the lean family); use
+  `owned.isOwned(wf)` where the chains differ.
+- `launchWorkflowAgents` takes `settingsStep`: the step whose CLI, model and
+  effort the agents launch with, when it is not the step they report to.
+- The `learnings.enabled` default is now `false`.
+
 ## 2026-12-01 — No more cost cap on a run
 
 ### Changed

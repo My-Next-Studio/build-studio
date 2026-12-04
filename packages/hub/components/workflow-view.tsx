@@ -250,7 +250,7 @@ interface Workflow {
   /** Where builderRole came from: the picker, the PRD, or the backlog item. */
   builderRoleSource?: 'picker' | 'prd' | 'item'
   /** Execution chain: 'lean' (the default); absent means the full chain. */
-  preset?: 'lean'
+  preset?: 'lean' | 'owned'
   /** Set when a run that would have been lean by default runs the full chain, and why. */
   presetFallback?: string
   autoAdvance?: boolean
@@ -406,7 +406,7 @@ export function WorkflowView({ allowedTypes, onSwitchFunction, autoAdvance: auto
   const [builderRoleTouched, setBuilderRoleTouched] = useState(false)
   // Which execution chain this run uses. Lean is the default; 'full' asks for
   // the project's execution steps.
-  const [execPreset, setExecPreset] = useState<'lean' | 'full'>('lean')
+  const [execPreset, setExecPreset] = useState<'lean' | 'owned' | 'full'>('lean')
   const [selectedStep, setSelectedStep] = useState<string | null>(null)
   const [logText, setLogText] = useState<string>('')
   const [viewingLog, setViewingLog] = useState<string | null>(null)
@@ -854,8 +854,11 @@ export function WorkflowView({ allowedTypes, onSwitchFunction, autoAdvance: auto
   // contains it, same pattern as fix_plan/fix_execution.
   // A lean run has its own fixed sequence (lean-execution.js on the server).
   // Before a run starts, the Chain picker decides; once one exists, the run does.
-  const isLeanRun = wfType === 'execution' && (wf ? wf.preset === 'lean' : execPreset === 'lean')
-  const projectStepKeys = isLeanRun ? projectWorkflowSteps?.lean : projectWorkflowSteps?.[wfType]
+  // Lean and owned share the one-review shape; each has its own step list.
+  const runPreset = wfType === 'execution' ? (wf ? wf.preset : execPreset) : undefined
+  const isLeanRun = runPreset === 'lean' || runPreset === 'owned'
+  const projectStepKeys = runPreset === 'owned' ? projectWorkflowSteps?.owned
+    : runPreset === 'lean' ? projectWorkflowSteps?.lean : projectWorkflowSteps?.[wfType]
   const stepMeta: Record<string, { name: string; loopHint?: string }> = Object.fromEntries(
     (WF_STEPS[wfType] || []).map(s => [s.key, { name: s.name, loopHint: s.loopHint }])
   )
@@ -867,6 +870,7 @@ export function WorkflowView({ allowedTypes, onSwitchFunction, autoAdvance: auto
           const meta = stepMeta[key]
           // In a lean run qa_validation is the one review: tests and code review.
           if (isLeanRun && key === 'qa_validation') return { key, name: 'Review (tests + code)', loopHint: meta?.loopHint }
+          if (runPreset === 'owned' && key === 'qa_tests') return { key, name: 'Acceptance tests (QA)', loopHint: meta?.loopHint }
           return { key, name: meta?.name || humanize(key), loopHint: meta?.loopHint }
         })
       : (WF_STEPS[wfType] || [])  // fallback: no preset data yet, use catalog
@@ -1041,7 +1045,7 @@ export function WorkflowView({ allowedTypes, onSwitchFunction, autoAdvance: auto
             </div>
             <select
               value={execPreset}
-              onChange={e => setExecPreset(e.target.value === 'full' ? 'full' : 'lean')}
+              onChange={e => setExecPreset(e.target.value === 'full' ? 'full' : e.target.value === 'owned' ? 'owned' : 'lean')}
               style={{
                 width: '100%', padding: '6px 10px', borderRadius: 4,
                 background: 'var(--surface2)', border: '1px solid var(--border)',
@@ -1050,6 +1054,7 @@ export function WorkflowView({ allowedTypes, onSwitchFunction, autoAdvance: auto
               }}
             >
               <option value="lean">Lean — orchestrating builder, one review</option>
+              <option value="owned">Owned — QA owns the tests, the builder owns the code</option>
               <option value="full">Full — the project&apos;s execution steps</option>
             </select>
             {execPreset === 'lean' && (
@@ -1057,6 +1062,14 @@ export function WorkflowView({ allowedTypes, onSwitchFunction, autoAdvance: auto
                 No QA-tests step and no review panel. The builder writes tests from the PRD
                 through a separate subagent, may delegate the rest, and one review runs the
                 suite and reviews the code. Needs Claude on the Build group.
+              </div>
+            )}
+            {execPreset === 'owned' && (
+              <div style={{ fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--muted)', marginTop: 6, lineHeight: 1.5 }}>
+                QA writes the acceptance tests first, into the suite it owns. One builder
+                integrates the feature and refactors within its reach, on Claude or Codex.
+                QA then runs the planned suite and reviews the code. QA runs on the Review
+                group, so put it on another model than the Build group.
               </div>
             )}
           </div>

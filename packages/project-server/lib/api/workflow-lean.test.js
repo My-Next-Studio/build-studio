@@ -217,7 +217,8 @@ test('GET /workflow exposes the lean sequence for the hub timeline', async () =>
   try {
     const res = await srv.get('/api/workflow');
     assert.equal(res.status, 200);
-    assert.deepEqual(res.body.projectWorkflowSteps.lean, LEAN_EXECUTION_STEPS);
+    // Learnings are retired, so the hub is not shown the step that skips itself.
+    assert.deepEqual(res.body.projectWorkflowSteps.lean, LEAN_EXECUTION_STEPS.filter((k) => k !== 'capture_learnings'));
   } finally { await srv.close(); repo.clean(); }
 });
 
@@ -543,3 +544,79 @@ test('a running agent shows its advisor calls so far, as of the last live read',
   }
 });
 
+
+// --- The owned chain (owned-execution.js) ---
+
+const { OWNED_EXECUTION_STEPS } = require('../owned-execution');
+
+test('start owned: QA writes the acceptance tests first, and the run has its own steps', async () => {
+  const repo = makeFixtureRepo();
+  const srv = await mountRouter(repo.root);
+  try {
+    const res = await srv.post('/api/workflow/start', { type: 'execution', input: 'LS-002', preset: 'owned' });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const wf = res.body.workflow;
+    assert.equal(wf.preset, 'owned');
+    assert.deepEqual(Object.keys(wf.steps), OWNED_EXECUTION_STEPS);
+    assert.equal(wf.currentStep, 'qa_tests');
+    assert.deepEqual(stepSequence(wf, srv.config), OWNED_EXECUTION_STEPS);
+  } finally { await srv.close(); repo.clean(); }
+});
+
+test('start owned on a Codex build group: no subagents, so it is not refused', async () => {
+  const repo = makeFixtureRepo();
+  const srv = await mountRouter(repo.root, (config) => {
+    config.cli = { ...(config.cli || {}), groups: { ...((config.cli || {}).groups || {}), build: { cli: 'codex' } } };
+  });
+  try {
+    const res = await srv.post('/api/workflow/start', { type: 'execution', input: 'LS-002', preset: 'owned' });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.workflow.preset, 'owned');
+    assert.equal(res.body.workflow.presetFallback, undefined);
+  } finally { await srv.close(); repo.clean(); }
+});
+
+test('owned planning synthesises the owned task, built on QA\'s tests', async () => {
+  const repo = makeFixtureRepo();
+  const srv = await mountRouter(repo.root);
+  try {
+    await srv.post('/api/workflow/start', { type: 'execution', input: 'LS-002', preset: 'owned' });
+    const wf = srv.state.loadWorkflow();
+    wf.steps.qa_tests = { status: 'completed', agents: [{ role: 'QA', status: 'done', feedback: '**Approved:** yes\n\n### Test plan\n\n#### Regression scope\nnpm test -- notes\n\n### Summary\nok' }] };
+    wf.currentStep = 'planning';
+    srv.state.saveWorkflow(wf);
+    const res = await srv.post('/api/workflow/advance', {});
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const after = srv.state.loadWorkflow();
+    assert.equal(after.currentStep, 'task_execution');
+    assert.equal(after.taskPlan.monolithic, true);
+    assert.match(after.taskPlan.tasks[0].description, /QA has already committed the acceptance tests/);
+  } finally { await srv.close(); repo.clean(); }
+});
+
+test('GET /workflow exposes the owned sequence for the hub timeline', async () => {
+  const repo = makeFixtureRepo();
+  const srv = await mountRouter(repo.root);
+  try {
+    const res = await srv.get('/api/workflow');
+    assert.deepEqual(res.body.projectWorkflowSteps.owned, OWNED_EXECUTION_STEPS.filter((k) => k !== 'capture_learnings'));
+    assert.ok(!res.body.projectWorkflowSteps.owned.includes('capture_learnings'));
+  } finally { await srv.close(); repo.clean(); }
+});
+
+test('learnings are retired: capture is skipped unless a project opts back in', async () => {
+  const repo = makeFixtureRepo();
+  const srv = await mountRouter(repo.root);
+  try {
+    await srv.post('/api/workflow/start', { type: 'execution', input: 'LS-002', preset: 'lean' });
+    const wf = srv.state.loadWorkflow();
+    wf.currentStep = 'capture_learnings';
+    wf.round = 3; // a run with fix work, which used to be captured
+    wf.steps.capture_learnings = { status: 'pending', agents: [] };
+    srv.state.saveWorkflow(wf);
+    await srv.post('/api/workflow/advance', {});
+    const after = srv.state.loadWorkflow();
+    assert.equal(after.steps.capture_learnings.status, 'skipped');
+    assert.match(after.steps.capture_learnings.skipReason, /retired/);
+  } finally { await srv.close(); repo.clean(); }
+});

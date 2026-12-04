@@ -32,7 +32,10 @@
 
 const LEAN_PRESET = 'lean';
 const FULL_PRESET = 'full';
-const EXECUTION_PRESETS = [FULL_PRESET, LEAN_PRESET];
+// The owned chain (owned-execution.js) is a lean-family run: same routing,
+// its own steps and prompts.
+const OWNED_PRESET = 'owned';
+const EXECUTION_PRESETS = [FULL_PRESET, LEAN_PRESET, OWNED_PRESET];
 
 const LEAN_EXECUTION_STEPS = [
   'planning', 'task_execution', 'merge_for_review', 'qa_validation', 'merge_to_main', 'capture_learnings',
@@ -42,8 +45,13 @@ const LEAN_EXECUTION_STEPS = [
 /** The steps that write code, and so must run on Claude in a lean run. */
 const LEAN_CLAUDE_STEPS = ['task_execution', 'fix_execution'];
 
+/**
+ * A lean-family run: lean or owned. Both have one builder task, fix rounds
+ * without a fix planner, and qa_validation as the one review; owned-execution.js
+ * isOwned tells them apart where their steps or prompts differ.
+ */
 function isLean(wf) {
-  return !!wf && wf.type === 'execution' && wf.preset === LEAN_PRESET;
+  return !!wf && wf.type === 'execution' && (wf.preset === LEAN_PRESET || wf.preset === OWNED_PRESET);
 }
 
 /**
@@ -275,6 +283,7 @@ Severity: BLOCKING for a defect or an unmet AC (an AC only the owner can verify,
 module.exports = {
   LEAN_PRESET,
   FULL_PRESET,
+  OWNED_PRESET,
   EXECUTION_PRESETS,
   LEAN_EXECUTION_STEPS,
   LEAN_CLAUDE_STEPS,

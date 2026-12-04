@@ -22,7 +22,9 @@ test('reviewers flag a duplicate as MEDIUM, never BLOCKING', () => {
 });
 
 test('the rule reaches the builder task and the test writer', () => {
-  assert.match(SRC, /Do NOT refactor code outside this task scope\.\n\n\$\{suiteGuardrail\.BUILD_RULE\}/);
+  // The scope line is per chain (an owned builder may refactor within reach);
+  // the rule follows it either way.
+  assert.match(SRC, /Do NOT refactor code outside this task scope\.'\}\n\n\$\{suiteGuardrail\.BUILD_RULE\}/);
   assert.match(SRC, /- \*\*No trivial tests\*\*.*\n- \$\{suiteGuardrail\.BUILD_RULE\}/);
 });
 

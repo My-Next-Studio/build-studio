@@ -278,7 +278,8 @@ test('GET /workflow exposes the resolved bugfix sequence for the hub timeline', 
   try {
     const res = await srv.get('/api/workflow');
     assert.equal(res.status, 200, JSON.stringify(res.body));
-    assert.deepEqual(res.body.projectWorkflowSteps.bugfix, [...DEFAULT_BUGFIX_STEPS, 'owner_checks']);
+    // Learnings are retired, so the timeline leaves out the step that skips itself.
+    assert.deepEqual(res.body.projectWorkflowSteps.bugfix, [...DEFAULT_BUGFIX_STEPS.filter((k) => k !== 'capture_learnings'), 'owner_checks']);
     // The other flows are still exposed unchanged.
     assert.ok(Array.isArray(res.body.projectWorkflowSteps.execution));
   } finally {

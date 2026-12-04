@@ -85,7 +85,9 @@ const DEFAULTS = {
   //   ranked); max_entries_per_domain caps the curator's per-domain file count.
   //   Agents self-report which entries they applied; never-applied entries are
   //   auto-archived after 30 injections.
-  learnings: { enabled: true, capture: 'failures', max_injected: 6, max_entries_per_domain: 25, auto_capture: true },
+  //   Retired 2026-12-02 (docs/plans/owned-execution.md): off unless a project
+  //   sets learnings.enabled: true. The library stays in each project's docs.
+  learnings: { enabled: false, capture: 'failures', max_injected: 6, max_entries_per_domain: 25, auto_capture: true },
   // bugfix workflow: a lean execution flow driven by a Bug backlog item (no PRD,
   // no planning step, no review panel). auto_merge=true lands the fix
   // automatically once code_review approves instead of waiting at the manual
