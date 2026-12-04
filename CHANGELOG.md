@@ -47,6 +47,13 @@ that move underneath you without your having edited anything.
   `qa-browser-testing` skill now says this cleanup is a safety net, that
   agents still close their own session, and not to use `close-all`, which
   reaches sessions that are not the agent's, the owner's included.
+- **The developer and QA base roles now state the owned chain's ownership**
+  (`docs/agents/*_dev.md`, `docs/agents/qa.md`, and the same roles in
+  `templates/default`). A developer owns the code it changes, not only the
+  feature, and never edits QA's acceptance tests; QA owns the product's test
+  suite and fixes its own tests in validation. A run's prompt still wins when it
+  scopes an agent more narrowly, so lean and full runs behave as before.
+  Projects whose role files read the base role pick this up with no action.
 
 ### Fixed
 
@@ -91,6 +98,9 @@ default, add `execution: { default_chain: owned }` to that project's
 `.build-studio/config.yaml`. Optional, for the new skill wording (init is the
 only step that writes Build Studio's skills into a project):
 `cp <build-studio>/templates/default/.claude/skills/qa-browser-testing/SKILL.md <project>/.claude/skills/qa-browser-testing/SKILL.md`
+A project whose `.claude/commands/*_dev.md` and `qa.md` carry the whole role
+instead of pointing at the base role gets the new ownership line only if you
+copy it in: it is the line after `- **You own**:` in the template's role files.
 
 ### Notes for forks
 
