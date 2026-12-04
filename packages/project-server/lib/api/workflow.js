@@ -3657,6 +3657,7 @@ ${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}codex exec resume${da
       }));
     res.json({
       workflow: wf, projectWorkflowSteps, preset: config.preset, pathologySignals, findings, needsAttention,
+      defaultExecutionChain: (config.execution && config.execution.default_chain) || 'lean',
       // project-state.md / ARCHITECTURE.md over their size limits, for the
       // hub's notice. Two stat calls; empty when both are within limits.
       docBudget: docBudget.docBudgetWarnings(projectRoot, path.relative(projectRoot, docsPath) || 'docs'),
@@ -3862,7 +3863,7 @@ ${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}codex exec resume${da
     if (!type) return reply(400, { error: 'type required' });
     if (!['review', 'execution', 'kickoff', 'onboarding', 'bugfix', 'reconcile', 'scaffold'].includes(type)) return reply(400, { error: 'type must be review, execution, kickoff, onboarding, bugfix, or reconcile' });
     // Which execution chain: lean (the default, or asked for) or full. See lean-execution.js.
-    const presetCheck = lean.validatePreset(type, startPreset);
+    const presetCheck = lean.validatePreset(type, startPreset, config.execution && config.execution.default_chain);
     if (presetCheck.error) return reply(400, { error: presetCheck.error });
     let leanRefusal = null;
     if (presetCheck.preset === lean.LEAN_PRESET) {

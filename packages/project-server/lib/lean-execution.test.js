@@ -38,6 +38,16 @@ test('validatePreset: lean is the default, full asks for the full chain, executi
   assert.match(lean.validatePreset('execution', 'tiny').error, /full, lean/);
 });
 
+test('validatePreset: a project can make another chain the default (execution.default_chain)', () => {
+  assert.deepEqual(lean.validatePreset('execution', undefined, 'owned'), { preset: 'owned', defaulted: true });
+  assert.deepEqual(lean.validatePreset('execution', undefined, 'full'), { preset: null, defaulted: true });
+  // An unknown value falls back to lean rather than refusing every start.
+  assert.deepEqual(lean.validatePreset('execution', undefined, 'tiny'), { preset: 'lean', defaulted: true });
+  // A chain named on the start wins over the default.
+  assert.deepEqual(lean.validatePreset('execution', 'lean', 'owned'), { preset: 'lean' });
+  assert.deepEqual(lean.validatePreset('bugfix', undefined, 'owned'), { preset: null });
+});
+
 test('resolveStartPreset: an asked-for lean run is refused, a defaulted one falls back to full', () => {
   const refusal = 'task_execution runs on codex';
   assert.deepEqual(lean.resolveStartPreset({ preset: 'lean', defaulted: true }, null), { preset: 'lean' });

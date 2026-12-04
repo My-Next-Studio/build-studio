@@ -120,6 +120,33 @@ Owned runs and lean runs in the same project, compared on the scorecard:
 Owned replaces lean as the default only if it holds quality at a cost the
 project accepts and the suite stops growing per story.
 
+### First read (2026-12-04)
+
+Six owned runs across two projects, against the fifteen lean runs of the
+larger project over the preceding ten days. Too few for a verdict, enough to
+choose the next step:
+
+- **The suite grew far less per story.** Median new test files per run 2
+  against 15 (files extended about the same, 12 against 12); test lines added
+  about a third; test lines per line of product code about 0.9 against 1.4.
+  QA kept the suite map in every run, and builders made one to three refactor
+  commits per run, where lean runs made almost none.
+- **Quality held, no better.** Blocking findings at the first validation 2.8
+  against 2.9 on average, validation rounds 2.8 against 2.9. The blockers that
+  remained were outside the acceptance tests: integration with another
+  system, a dialog losing the app's design scope. Validation still catches
+  those.
+- **Cheaper per run, not per unit of work.** Priced cost per run about $18
+  against $50, mostly because the owned builder runs no subagents, but the
+  owned stories were smaller; per line of product code the two are close.
+- **No acceptance test was disputed.** One builder still used a subagent.
+- **Not yet readable:** CI runtime on the default branch, which needs weeks.
+
+Decision (owner request, 2026-12-04): owned becomes the default in the project
+with the most runs, set with the new `execution.default_chain` key, and is
+read again after about ten more runs, with CI runtime. Lean stays the
+installation default.
+
 ## Open
 
 - Whether QA should run in validation with permission to fold the builder's

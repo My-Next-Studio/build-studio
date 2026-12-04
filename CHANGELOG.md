@@ -21,7 +21,15 @@ that move underneath you without your having edited anything.
 
 ---
 
-## 2026-12-04 — Dependency security updates
+## 2026-12-04 — Dependency security updates; a default chain per project
+
+### Added
+
+- **A project can choose its default execution chain.** Set
+  `execution: { default_chain: owned }` (or `lean`, `full`) in
+  `.build-studio/config.yaml`. A run started without naming a chain (the
+  backlog's start buttons, the API) uses it, and the Workflow tab's *Chain*
+  picker starts on it. Unset, nothing changes: lean stays the default.
 
 ### Changed
 
@@ -45,7 +53,9 @@ that move underneath you without your having edited anything.
 **In Build Studio** — run `npm install`, then rebuild the hub and run the full
 inject, then restart the app.
 
-**In each managed project** — nothing to do.
+**In each managed project** — nothing required. To make owned runs the
+default, add `execution: { default_chain: owned }` to that project's
+`.build-studio/config.yaml`.
 
 ## 2026-12-03 — Approvals the build waits on are asked for before it starts
 

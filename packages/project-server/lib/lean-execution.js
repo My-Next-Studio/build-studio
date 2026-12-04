@@ -62,9 +62,12 @@ function isLean(wf) {
  * `defaulted: true`, and `full` asks for the full chain. Only execution runs
  * have a choice.
  */
-function validatePreset(type, preset) {
+function validatePreset(type, preset, defaultChain = LEAN_PRESET) {
   if (preset === undefined || preset === null || preset === '') {
-    return type === 'execution' ? { preset: LEAN_PRESET, defaulted: true } : { preset: null };
+    if (type !== 'execution') return { preset: null };
+    // The project's execution.default_chain; an unknown value falls back to lean.
+    const chain = EXECUTION_PRESETS.includes(defaultChain) ? defaultChain : LEAN_PRESET;
+    return { preset: chain === FULL_PRESET ? null : chain, defaulted: true };
   }
   if (!EXECUTION_PRESETS.includes(preset)) {
     return { error: `preset must be one of: ${EXECUTION_PRESETS.join(', ')}` };

@@ -404,9 +404,12 @@ export function WorkflowView({ allowedTypes, onSwitchFunction, autoAdvance: auto
   // Set once the owner touches the picker, so a later hint fetch cannot
   // overwrite a deliberate choice.
   const [builderRoleTouched, setBuilderRoleTouched] = useState(false)
-  // Which execution chain this run uses. Lean is the default; 'full' asks for
-  // the project's execution steps.
+  // Which execution chain this run uses. Starts on the project's
+  // execution.default_chain (lean unless set); 'full' asks for the project's
+  // execution steps. Once the owner picks one, a refresh leaves it alone.
   const [execPreset, setExecPreset] = useState<'lean' | 'owned' | 'full'>('lean')
+  // A ref, not state: the memoized load() reads it on every poll.
+  const execPresetTouched = useRef(false)
   const [selectedStep, setSelectedStep] = useState<string | null>(null)
   const [logText, setLogText] = useState<string>('')
   const [viewingLog, setViewingLog] = useState<string | null>(null)
@@ -521,6 +524,8 @@ export function WorkflowView({ allowedTypes, onSwitchFunction, autoAdvance: auto
     // (after preset + overrides). Used below to filter the timeline so that
     // e.g. static-site projects don't show device_testing.
     if (data.projectWorkflowSteps) setProjectWorkflowSteps(data.projectWorkflowSteps)
+    const chain = data.defaultExecutionChain
+    if (!execPresetTouched.current && (chain === 'lean' || chain === 'owned' || chain === 'full')) setExecPreset(chain)
     setRunRoles(data.runRoles || null)
     if (data.workflow) {
       setWfType(data.workflow.type)
@@ -1045,7 +1050,7 @@ export function WorkflowView({ allowedTypes, onSwitchFunction, autoAdvance: auto
             </div>
             <select
               value={execPreset}
-              onChange={e => setExecPreset(e.target.value === 'full' ? 'full' : e.target.value === 'owned' ? 'owned' : 'lean')}
+              onChange={e => { execPresetTouched.current = true; setExecPreset(e.target.value === 'full' ? 'full' : e.target.value === 'owned' ? 'owned' : 'lean') }}
               style={{
                 width: '100%', padding: '6px 10px', borderRadius: 4,
                 background: 'var(--surface2)', border: '1px solid var(--border)',

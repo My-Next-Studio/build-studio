@@ -61,7 +61,9 @@ const DEFAULTS = {
   //   project whose PRDs are hand-written or come from elsewhere has nobody to
   //   add the line — for both, this would be a hard block on every run in
   //   exchange for nothing. Opt in per project.
-  execution: { require_builder_role: false },
+  //   default_chain: the chain an execution run uses when its start does not
+  //   name one (the hub's Chain picker starts on it too): lean | owned | full.
+  execution: { require_builder_role: false, default_chain: 'lean' },
   worktree_env_files: [],
   // Execution-phase recall gates (project-agnostic; see docs). All hot-reloaded.
   // coverage_matrix: ADVISORY post-implementation coverage check (non-blocking).

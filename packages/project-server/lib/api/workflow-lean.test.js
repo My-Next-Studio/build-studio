@@ -597,6 +597,19 @@ test('start owned on a Codex build group: no subagents, so it is not refused', a
   } finally { await srv.close(); repo.clean(); }
 });
 
+test('a project whose default chain is owned starts owned runs when the start names none', async () => {
+  const repo = makeFixtureRepo();
+  const srv = await mountRouter(repo.root, (config) => { config.execution = { ...config.execution, default_chain: 'owned' }; });
+  try {
+    const got = await srv.get('/api/workflow');
+    assert.equal(got.body.defaultExecutionChain, 'owned');
+    const res = await srv.post('/api/workflow/start', { type: 'execution', input: 'LS-002' });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.workflow.preset, 'owned');
+    assert.equal(res.body.workflow.currentStep, 'qa_tests');
+  } finally { await srv.close(); repo.clean(); }
+});
+
 test('owned planning synthesises the owned task, built on QA\'s tests', async () => {
   const repo = makeFixtureRepo();
   const srv = await mountRouter(repo.root);
