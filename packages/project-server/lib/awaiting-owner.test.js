@@ -121,3 +121,23 @@ test('PRD reviewers are told to mark owner questions instead of counting them as
   assert.match(PRD_REVIEW_OWNER_RULE, /\*\*Awaiting owner:\*\*/);
   assert.match(PRD_REVIEW_OWNER_RULE, /Do NOT count it in `\*\*Blocking:\*\*`/);
 });
+
+test('the steps that prepare the build are told to ask the owner, not fake the approval', () => {
+  const { blockedOnOwnerRule } = require('./awaiting-owner');
+  const qa = blockedOnOwnerRule();
+  assert.match(qa, /\*\*Awaiting owner:\*\* </);
+  assert.match(qa, /Report `\*\*Approved:\*\*  ?no` while it is open/);
+  assert.match(qa, /Never record an approval/);
+  assert.doesNotMatch(qa, /§10/);
+
+  // A spec author leaves its row alone: approving the step marks it Done.
+  const spec = blockedOnOwnerRule({ specRow: true });
+  assert.match(spec, /row in §10 as it was/);
+  assert.match(spec, /\*\*All issues addressed:\*\*/);
+});
+
+test('the companion specs and the acceptance tests both carry the rule', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, 'api', 'workflow.js'), 'utf8');
+  assert.match(src, /instruction \+= awaitingOwner\.blockedOnOwnerRule\(\{ specRow: true \}\)/);
+  assert.match(src, /qaAgent\[0\]\.instruction \+= awaitingOwner\.blockedOnOwnerRule\(\)/);
+});

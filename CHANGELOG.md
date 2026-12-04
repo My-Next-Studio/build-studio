@@ -21,6 +21,37 @@ that move underneath you without your having edited anything.
 
 ---
 
+## 2026-12-03 — Approvals the build waits on are asked for before it starts
+
+### Changed
+
+- **A companion spec that needs your approval stops the PRD run and asks.**
+  Spec authors who cannot call their spec done without the owner (a design
+  awaiting approval, a choice the PRD leaves to you) now write an
+  `**Awaiting owner:**` line, and the companion-specs step holds with the
+  violet *Waiting on you* panel instead of auto-approving. Before, the step
+  marked the spec Done in §10 because the file existed, and the run went on to
+  execution with the approval still missing. Record your answer where the
+  question says, then approve the step; approving marks the specs Done.
+- **The acceptance-test step asks the same way.** When QA cannot write the
+  tests until you decide or approve something, the step holds with your
+  question instead of showing *Changes requested* with nothing to act on.
+  Answer, then relaunch the step.
+
+### Fixed
+
+- **QA's list of existing test files no longer includes worktrees inside the
+  project** (`.claude/worktrees/`, `.worktrees/`). A stale worktree's copies
+  filled the whole sample QA was shown, so it read old files instead of the
+  project's own.
+
+### Upgrade steps
+
+**In Build Studio** — sync the project-server into the app
+(`node packages/desktop/inject-resources.js --sync-only`) and restart.
+
+**In each managed project** — nothing to do.
+
 ## 2026-12-02 — The owned chain; learnings retired
 
 ### Added

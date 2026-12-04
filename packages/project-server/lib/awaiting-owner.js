@@ -182,6 +182,35 @@ Keep \`**Approved:** no\` while it is open: the run then stops and asks the owne
 records the owner's decision, judge only whether it is applied correctly. Anything the PM could
 settle from the inputs is not an owner question: report it as usual.`;
 
+/**
+ * The same hold for the steps that prepare the build: the companion specs at
+ * the end of a PRD run, and the acceptance tests that open an execution run.
+ * A designer delivered a design "awaiting explicit owner approval", the engine
+ * marked its §10 row Done because the file existed, and the run reached QA,
+ * which stopped on the missing approval with a plain `**Approved:** no` that
+ * read as "Changes requested" with nothing to act on (phoclub PHO-134,
+ * 2026-12-03). The question belongs to the owner, before anything is built.
+ *
+ * @param {{ specRow?: boolean }} [opts] specRow: the agent delivers a §10 spec
+ */
+const PREPARATION_OWNER_STEPS = ['companion_specs', 'qa_tests'];
+
+function blockedOnOwnerRule({ specRow = false } = {}) {
+  return `
+
+## WHEN ONLY THE PROJECT OWNER CAN UNBLOCK THIS STEP
+
+If your work cannot be finished until the project owner decides or approves something (a spec
+your role may not call done without the owner's approval, a choice the PRD leaves to the owner,
+whether to spend money), finish everything else, then write on its own line:
+
+\`**Awaiting owner:** <what the owner must decide or approve, where the answer gets recorded, and what it unblocks>\`
+
+The run then stops and asks the owner.${specRow ? ' Leave that spec\'s row in §10 as it was, whatever the steps above say: it turns Done when the owner approves this step. Answer `**All issues addressed:**` for everything else.' : ' Report `**Approved:** no` while it is open.'} Never record an approval or a
+decision the owner has not given. Anything another agent could settle (a missing section, a wrong
+path, a contradiction in the PRD) is not an owner question: report it to the role that owns it.`;
+}
+
 /** The instruction block: owner checks (never blocking) and the narrow hold. */
 const AWAITING_OWNER_INSTRUCTIONS = `
 
@@ -214,5 +243,5 @@ report it as a blocking finding. If nothing is left for the owner, OMIT both.`;
 module.exports = {
   parseAwaitingOwner, holdsForOwner, roundHoldsForOwner, roundOwnerItems,
   parseOwnerChecks, mergeOwnerChecks, fixNoteForOwnerItems, pmNoteForOwnerItems,
-  AWAITING_OWNER_INSTRUCTIONS, PRD_REVIEW_OWNER_RULE, MARKER,
+  AWAITING_OWNER_INSTRUCTIONS, PRD_REVIEW_OWNER_RULE, MARKER, blockedOnOwnerRule, PREPARATION_OWNER_STEPS,
 };

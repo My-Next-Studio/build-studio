@@ -39,11 +39,41 @@ const HUMAN_GATE_ACTIONS = {
   owner_checks: 'Read the list on the Workflow tab, then click Done, Save for later (it goes to the Queue tab) or Skip.',
 };
 
-/** Review steps whose round can stop on a question for the owner (awaiting-owner.js). */
-const OWNER_QUESTION_STEPS = ['reviewing', 'code_review', 'qa_validation', 'ac_verification', 'security_audit', 'final_review'];
 /** The auto-advance tick's note for a step whose agents all died (workflow.js). */
 const DEAD_STEP_NOTE = /agent\(s\) errored with no output/;
 
+/**
+ * Steps whose round can stop on a question for the owner (awaiting-owner.js):
+ * the reviews, and the steps that prepare the build.
+ */
+const { PREPARATION_OWNER_STEPS } = require('./awaiting-owner');
+const OWNER_QUESTION_STEPS = ['reviewing', 'code_review', 'qa_validation', 'ac_verification', 'security_audit', 'final_review', ...PREPARATION_OWNER_STEPS];
+
+/** What each kind of owner hold asks the owner to do once they have answered. */
+function ownerQuestionText(stepKey) {
+  if (stepKey === 'reviewing') {
+    return {
+      source: 'the review', what: 'The PRD review', who: 'the PM',
+      action: 'Write your answer in the notes and click Send to PM: the PM records your decision in the PRD and the next round checks it. Or approve to move on with the question open.',
+    };
+  }
+  if (stepKey === 'companion_specs') {
+    return {
+      source: 'the companion specs', what: 'The PRD run', who: 'the spec authors',
+      action: 'Record your decision where the question says (or ask for it to be recorded), then approve the step: approving marks the specs Done. Approving without an answer leaves the build to stop on it later.',
+    };
+  }
+  if (stepKey === 'qa_tests') {
+    return {
+      source: 'QA', what: 'The acceptance tests', who: 'QA',
+      action: 'Record your decision where the question says (or ask for it to be recorded), then relaunch the step.',
+    };
+  }
+  return {
+    source: 'the review', what: stepKey, who: 'a developer',
+    action: 'Act on it, then send it back with notes, relaunch the step, or approve.',
+  };
+}
 
 function currentStepOf(wf) {
   if (!wf || !wf.currentStep || !wf.steps) return null;
@@ -162,16 +192,14 @@ function deriveNeedsAttention(wf) {
       const items = finished
         && require('./awaiting-owner').roundHoldsForOwner(agents.map((a) => a.feedback || ''), require('./gate-blocked').blockingCount);
       if (items) {
-        const prd = stepKey === 'reviewing';
+        const text = ownerQuestionText(stepKey);
         return {
           reason: 'awaiting_owner',
           step: stepKey,
           questions: items,
-          title: items.length === 1 ? 'A question for you from the review' : `${items.length} questions for you from the review`,
-          detail: `${prd ? 'The PRD review' : `${stepKey}`} cannot go on until you answer. Nothing else is open for ${prd ? 'the PM' : 'a developer'}.\n\n${items.map((q) => `• ${q}`).join('\n')}`,
-          action: prd
-            ? 'Write your answer in the notes and click Send to PM: the PM records your decision in the PRD and the next round checks it. Or approve to move on with the question open.'
-            : 'Act on it, then send it back with notes, relaunch the step, or approve.',
+          title: items.length === 1 ? `A question for you from ${text.source}` : `${items.length} questions for you from ${text.source}`,
+          detail: `${text.what} cannot go on until you answer. Nothing else is open for ${text.who}.\n\n${items.map((q) => `• ${q}`).join('\n')}`,
+          action: text.action,
         };
       }
     }

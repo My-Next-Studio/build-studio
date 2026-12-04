@@ -320,6 +320,27 @@ test('auto-advance holds a QA round whose only open findings wait on the owner',
   } finally { await srv.close(); repo.clean(); }
 });
 
+// phoclub PHO-134, 2026-12-03: QA found the design still awaiting the owner's
+// approval. The step must hold and ask, not try to approve a step with no tests.
+test('auto-advance holds acceptance tests that wait on an owner decision', async () => {
+  const repo = makeFixtureRepo();
+  const srv = await mountRouter(repo.root);
+  try {
+    await srv.post('/api/workflow/start', { type: 'execution', input: 'LS-002', preset: 'lean' });
+    const wf = srv.state.loadWorkflow();
+    wf.currentStep = 'qa_tests';
+    wf.steps.qa_tests = { status: 'running', agents: [{ role: 'QA', window: 'qa-tests', status: 'done',
+      feedback: '**Approved:** no\n**Test files:** none\n\n**Awaiting owner:** approve the design in docs/design/README.md §1' }] };
+    srv.state.saveWorkflow(wf);
+    await tickOnce(srv);
+    const after = srv.state.loadWorkflow();
+    assert.equal(after.currentStep, 'qa_tests');
+    assert.notEqual(after.steps.qa_tests.status, 'completed');
+    assert.match(after.steps.qa_tests.autoAdvanceError, /waiting on you, not on a developer: approve the design/);
+    assert.match(after.steps.qa_tests.autoAdvanceError, /relaunch the step/);
+  } finally { await srv.close(); repo.clean(); }
+});
+
 test('send to devs refuses owner-only findings, and accepts them with the owner’s notes', async () => {
   const repo = makeFixtureRepo();
   const srv = await mountRouter(repo.root);

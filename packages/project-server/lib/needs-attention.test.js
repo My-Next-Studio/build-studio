@@ -418,6 +418,48 @@ test('a question beside a blocking defect is not a hold', () => {
   assert.ok(!n || n.reason !== 'awaiting_owner');
 });
 
+// phoclub PHO-134, 2026-12-03: a design awaiting the owner's approval was
+// marked Done and the run reached QA, which stopped with a bare "Approved: no".
+const DESIGN_Q = '**All issues addressed:** yes\n**Awaiting owner:** approve the switcher design in docs/design/PHO-134/README.md §1';
+
+test('companion specs waiting on an approval ask the owner before the build', () => {
+  const wf = { type: 'review', currentStep: 'companion_specs', steps: { companion_specs: {
+    status: 'running',
+    autoAdvanceError: 'companion_specs is waiting on you, not on a developer: approve the design',
+    agents: [
+      { role: 'Architect', status: 'done', feedback: '**All issues addressed:** yes' },
+      { role: 'Designer', status: 'done', feedback: DESIGN_Q },
+    ],
+  } } };
+  const n = deriveNeedsAttention(wf);
+  assert.equal(n.reason, 'awaiting_owner');
+  assert.equal(n.step, 'companion_specs');
+  assert.deepEqual(n.questions, ['approve the switcher design in docs/design/PHO-134/README.md §1']);
+  assert.match(n.title, /from the companion specs/);
+  assert.match(n.action, /approve the step/);
+});
+
+test('QA stopped on an owner decision asks for it instead of reading as changes requested', () => {
+  const wf = { type: 'execution', currentStep: 'qa_tests', steps: { qa_tests: {
+    status: 'running',
+    agents: [{ role: 'QA', status: 'done', feedback: '**Approved:** no\n**Awaiting owner:** approve the switcher design' }],
+  } } };
+  const n = deriveNeedsAttention(wf);
+  assert.equal(n.reason, 'awaiting_owner');
+  assert.equal(n.step, 'qa_tests');
+  assert.match(n.title, /from QA/);
+  assert.match(n.action, /relaunch the step/);
+});
+
+test('approved acceptance tests leave an owner note informational', () => {
+  const wf = { type: 'execution', currentStep: 'qa_tests', steps: { qa_tests: {
+    status: 'running',
+    agents: [{ role: 'QA', status: 'done', feedback: '**Approved:** yes\n**Awaiting owner:** none' }],
+  } } };
+  const n = deriveNeedsAttention(wf);
+  assert.ok(!n || n.reason !== 'awaiting_owner');
+});
+
 test('a dead-step note does not outlive an agent the watchdog revived', () => {
   // phoclub PHO-130, 2026-12-02: the idle timeout marked a quiet QA agent
   // errored, the watchdog revived it, and the stored note kept the step "dead".

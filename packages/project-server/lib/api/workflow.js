@@ -56,6 +56,7 @@ const uncommittedWork = require('../uncommitted-work');
 const { itemsFiledOnBranch } = require('../filed-on-branch');
 const qaUnchangedLib = require('../qa-unchanged');
 const awaitingOwner = require('../awaiting-owner');
+const { PREPARATION_OWNER_STEPS } = awaitingOwner;
 const jsTestScope = require('../js-test-scope');
 const workQueue = require('../work-queue');
 const savedOwnerChecks = require('../saved-owner-checks');
@@ -5273,11 +5274,17 @@ ${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}codex exec resume${da
       // The PRD review holds the same way: its open questions to the owner are
       // not the PM's to answer (PRD_REVIEW_OWNER_RULE). Per report, not joined:
       // five approving reviewers must not cancel the sixth's question.
-      if (reviewSteps.includes(wf.currentStep) || wf.currentStep === 'reviewing') {
+      // So do the steps that prepare the build (blockedOnOwnerRule): approving
+      // the companion specs past an open approval is what let a run reach QA
+      // with an unapproved design (phoclub PHO-134, 2026-12-03).
+      if (reviewSteps.includes(wf.currentStep) || ['reviewing', ...PREPARATION_OWNER_STEPS].includes(wf.currentStep)) {
         const ownerItems = awaitingOwner.roundHoldsForOwner(agents.map(a => a.feedback || ''), gateBlocked.blockingCount);
         if (ownerItems) {
           if (!step.autoAdvanceError) {
-            step.autoAdvanceError = `${wf.currentStep} is waiting on you, not on a developer: ${ownerItems.join('; ')}. Held: once you have acted, send it back to the devs with notes, relaunch the step, or approve.`;
+            const next = PREPARATION_OWNER_STEPS.includes(wf.currentStep)
+              ? 'record your answer where the question says, then ' + (wf.currentStep === 'qa_tests' ? 'relaunch the step.' : 'approve the step.')
+              : 'send it back to the devs with notes, relaunch the step, or approve.';
+            step.autoAdvanceError = `${wf.currentStep} is waiting on you, not on a developer: ${ownerItems.join('; ')}. Held: once you have acted, ${next}`;
             state.saveWorkflow(wf);
             console.warn(`[auto-advance] held on ${wf.currentStep}: ${ownerItems.length} finding(s) awaiting the owner`);
           }
@@ -7726,6 +7733,7 @@ Fix only the issues raised. Commit your changes.`,
         // as a PRD reviewer will otherwise fall back to its skill's mandated
         // review format, and the dashboard's verdict parser reads that literally.
         instruction += `Use the /${skill} skill. Commit any changes you make. ${COMMIT_ON_CURRENT_BRANCH}\n\n## REPORTING — THIS IS A DELIVERY, NOT A REVIEW VERDICT\n\nThis step delivers companion specs. It is not a PRD review round. Do NOT report in the PRD-review format (\`**Approved:** yes | no\`) even if your role's skill prescribes that format — the dashboard parses it as a review verdict and shows a fully delivered spec as "Changes requested".\n\nStart your feedback with this line:\n\n**All issues addressed:** yes | no\n\n\`yes\` means every spec assigned to you above is written or updated and its §10 row says Done. Answer for YOUR OWN deliverable only — not for the state of the PRD.\n\nIf you found a problem in the PRD that you cannot fix yourself, still deliver your spec, then (a) say so in the first line of \`### Summary\`, and (b) list it under \`### Action Items\` addressed to the role that owns it.`;
+        instruction += awaitingOwner.blockedOnOwnerRule({ specRow: true });
 
         return {
           role: displayName,
@@ -8236,8 +8244,11 @@ Fix only the issues raised. Commit your changes.`,
       let testInventory = '';
       try {
         const { execFileSync } = require('child_process');
-        // Find existing test files
-        const existingTests = execFileSync('find', ['.', '-type', 'f', '(', '-name', '*.test.*', '-o', '-name', '*.spec.*', ')', '-not', '-path', '*/node_modules/*', '-not', '-path', '*/.next/*'], {
+        // Find existing test files. Not inside worktrees under the project
+        // (Claude Code's .claude/worktrees, the engine's own .worktrees): they
+        // are other checkouts of the same tests, and a stale one filled the
+        // whole sample QA was shown (phoclub, 2026-12-03).
+        const existingTests = execFileSync('find', ['.', '-type', 'f', '(', '-name', '*.test.*', '-o', '-name', '*.spec.*', ')', '-not', '-path', '*/node_modules/*', '-not', '-path', '*/.next/*', '-not', '-path', '*/.claude/worktrees/*', '-not', '-path', '*/.worktrees/*'], {
           cwd: projectRoot, encoding: 'utf8', timeout: 10000,
         }).trim();
         const testFileList = existingTests ? existingTests.split('\n').filter(f => f.trim()) : [];
@@ -8371,6 +8382,10 @@ DO NOT write integration/HTTP tests for:
 
 Report **Approved: yes** once every relevant cell has a test (or a justified MANUAL / EXISTING / out-of-scope). Note remaining gaps explicitly — the advisory coverage_matrix check after implementation will surface anything missed.`,
       }];
+      // QA can be the first to find that the build waits on the owner (an
+      // unapproved design, an open choice): ask, rather than report a bare
+      // `Approved: no` the hub shows as "Changes requested".
+      qaAgent[0].instruction += awaitingOwner.blockedOnOwnerRule();
       // In an owned run QA writes the acceptance tests on the review group's
       // agent, the same one that validates: the tests and the review come from
       // the suite's owner, not from the builder's model.
