@@ -5012,6 +5012,10 @@ ${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}codex exec resume${da
     const recoverable = [];
     for (const agent of agentsOfCurrentStep(wf)) {
       if (agent.feedback) continue;
+      // Recovery is for an agent that EXITED without reporting. One that is
+      // still running may report yet; filing a reconstruction now would put
+      // words in its mouth while it works (phoclub PHO-130, 2026-12-02).
+      if (agent.status === 'running') continue;
       // Prefer the agent's OWN words when they survive. The git reconstruction
       // is a weaker substitute — it says what landed, not what the agent
       // concluded — so it is only offered when no transcript exists.
@@ -5028,7 +5032,7 @@ ${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}codex exec resume${da
         continue;
       }
       const facts = gitWorkFacts(wf, agent);
-      if (!exitRecovery.hasRecoverableWork(facts, agent.role)) continue;
+      if (!exitRecovery.hasRecoverableWork(facts, agent.role, wf.currentStep)) continue;
       const summary = exitRecovery.buildWorkSummary({
         role: agent.role, cli: agent.cli, step: wf.currentStep, ...facts,
       });
@@ -5055,6 +5059,9 @@ ${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}codex exec resume${da
     const agent = agentsOfCurrentStep(wf).find(a => normalizeRole(a.role) === normalizeRole(role));
     if (!agent) return res.status(404).json({ error: `agent ${role} not found on ${wf.currentStep}` });
     if (agent.feedback) return res.status(400).json({ error: `${role} has already reported` });
+    if (agent.status === 'running') {
+      return res.status(409).json({ error: `${role} is still running — it may report yet. Recover only an agent whose process has exited.` });
+    }
 
     // The agent's own words first; the git reconstruction only when no
     // transcript exists (codex and opencode write none).
@@ -5073,8 +5080,14 @@ ${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}codex exec resume${da
             + `Relaunch ${wf.currentStep} instead — a planner that produced no report produced nothing to lose.`,
         });
       }
+      if (exitRecovery.VERDICT_STEPS.has(wf.currentStep)) {
+        return res.status(404).json({
+          error: `nothing to recover for ${role} — ${wf.currentStep} delivers a verdict, not commits, so any commits on this branch are the builder's work. `
+            + `Relaunch ${wf.currentStep} instead: a review that produced no report produced nothing to lose.`,
+        });
+      }
       const facts = gitWorkFacts(wf, agent);
-      if (!exitRecovery.hasRecoverableWork(facts, agent.role)) {
+      if (!exitRecovery.hasRecoverableWork(facts, agent.role, wf.currentStep)) {
         return res.status(404).json({
           error: `nothing to recover for ${role} — no final report in its transcript and no commits on this branch. `
             + 'There is no evidence it produced anything; relaunch the step instead.',
@@ -5225,6 +5238,12 @@ ${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}codex exec resume${da
         console.warn(`[auto-advance] halted on step=${wf.currentStep} — all agents errored with no output`);
       }
       return;
+    }
+    // The halt above no longer holds (an agent was revived, or reported):
+    // drop its note, or it keeps describing a live step as dead.
+    if (step.autoAdvanceError && /agent\(s\) errored with no output/.test(step.autoAdvanceError)) {
+      delete step.autoAdvanceError;
+      state.saveWorkflow(wf);
     }
 
     let action = null;

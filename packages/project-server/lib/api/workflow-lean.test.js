@@ -620,3 +620,27 @@ test('learnings are retired: capture is skipped unless a project opts back in', 
     assert.match(after.steps.capture_learnings.skipReason, /retired/);
   } finally { await srv.close(); repo.clean(); }
 });
+
+test('recovery: a running QA agent is not offered, and recovering it is refused', async () => {
+  const repo = makeFixtureRepo();
+  const srv = await mountRouter(repo.root);
+  try {
+    await srv.post('/api/workflow/start', { type: 'execution', input: 'LS-002', preset: 'lean' });
+    const wf = srv.state.loadWorkflow();
+    wf.currentStep = 'qa_validation';
+    wf.steps.qa_validation = { status: 'running', agents: [{ role: 'QA', window: 'qa-validate', status: 'running', cli: 'codex', startedAt: new Date(Date.now() - 3600_000).toISOString() }] };
+    srv.state.saveWorkflow(wf);
+    const list = await srv.get('/api/workflow/recoverable');
+    assert.deepEqual(list.body.recoverable, []);
+    const rec = await srv.post('/api/workflow/recover', { role: 'QA' });
+    assert.equal(rec.status, 409);
+    assert.match(rec.body.error, /still running/);
+    // Exited, it is still refused from git: validation delivers a verdict.
+    const exited = srv.state.loadWorkflow();
+    exited.steps.qa_validation.agents[0].status = 'error';
+    srv.state.saveWorkflow(exited);
+    const rec2 = await srv.post('/api/workflow/recover', { role: 'QA' });
+    assert.equal(rec2.status, 404);
+    assert.match(rec2.body.error, /delivers a verdict/);
+  } finally { await srv.close(); repo.clean(); }
+});

@@ -41,6 +41,9 @@ const HUMAN_GATE_ACTIONS = {
 
 /** Review steps whose round can stop on a question for the owner (awaiting-owner.js). */
 const OWNER_QUESTION_STEPS = ['reviewing', 'code_review', 'qa_validation', 'ac_verification', 'security_audit', 'final_review'];
+/** The auto-advance tick's note for a step whose agents all died (workflow.js). */
+const DEAD_STEP_NOTE = /agent\(s\) errored with no output/;
+
 
 function currentStepOf(wf) {
   if (!wf || !wf.currentStep || !wf.steps) return null;
@@ -175,7 +178,14 @@ function deriveNeedsAttention(wf) {
 
     // 3. Every agent died with no output, or a gate rejected the step past the
     //    retry ceiling. Both stash the explanation in the same place.
-    if (step.autoAdvanceError) {
+    //    The dead-step note is stored once and outlives its cause: the idle
+    //    timeout marks a quiet agent errored, the watchdog revives it when it
+    //    sees background work, and the note stayed, reporting a live QA agent
+    //    in a 30-minute suite as dead (phoclub PHO-130, 2026-12-02). Read it
+    //    only while every agent is still errored with nothing reported.
+    const staleDeadStep = step.autoAdvanceError && DEAD_STEP_NOTE.test(step.autoAdvanceError)
+      && !agentsOfStep(wf, stepKey, step).every((a) => a.status === 'error' && !a.feedback);
+    if (step.autoAdvanceError && !staleDeadStep) {
       return {
         reason: 'dead_step',
         step: stepKey,

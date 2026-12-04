@@ -417,3 +417,18 @@ test('a question beside a blocking defect is not a hold', () => {
   const n = deriveNeedsAttention(wf);
   assert.ok(!n || n.reason !== 'awaiting_owner');
 });
+
+test('a dead-step note does not outlive an agent the watchdog revived', () => {
+  // phoclub PHO-130, 2026-12-02: the idle timeout marked a quiet QA agent
+  // errored, the watchdog revived it, and the stored note kept the step "dead".
+  const note = 'all 1 agent(s) errored with no output — halted instead of advancing past a dead step; fix the cause (see agent errors) and relaunch';
+  const revived = { currentStep: 'qa_validation', steps: { qa_validation: { status: 'running', autoAdvanceError: note, agents: [
+    { role: 'QA', status: 'running', feedback: null },
+  ] } } };
+  const n = deriveNeedsAttention(revived);
+  assert.ok(!n || n.reason !== 'dead_step');
+  const stillDead = { currentStep: 'qa_validation', steps: { qa_validation: { status: 'running', autoAdvanceError: note, agents: [
+    { role: 'QA', status: 'error', feedback: null },
+  ] } } };
+  assert.equal(deriveNeedsAttention(stillDead).reason, 'dead_step');
+});

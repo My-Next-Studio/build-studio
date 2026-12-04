@@ -49,6 +49,17 @@ that move underneath you without your having edited anything.
   applied most. The library stays in each project's `docs/learnings/`.
 - **Lean and Full are unchanged otherwise.** Lean stays the default.
 
+### Fixed
+
+- **A live agent in a long test run was reported as dead and offered for
+  recovery.** An agent that writes nothing while it waits on a long suite hit
+  the 15-minute idle timeout; the watchdog revived it, but the step kept saying
+  "cannot advance", and the hub offered to file a report reconstructed from the
+  branch's commits. Now the dead-step notice clears when an agent runs again,
+  a running agent is never offered for recovery (and recovering one is
+  refused), and review and QA-validation steps are never reconstructed from
+  git: they deliver a verdict, so the branch's commits are the builder's.
+
 ### Upgrade steps
 
 **In Build Studio** — rebuild the hub and run the full inject, then restart

@@ -51,12 +51,31 @@ function isPlanningRole(role) {
 }
 
 /**
+ * Steps whose deliverable is a verdict, not a diff: reviews and QA validation.
+ *
+ * The same inversion as PLANNING_ROLES, by step rather than role, because QA
+ * commits in qa_tests (its tests ARE the deliverable there) and never in
+ * qa_validation. A reviewer commits nothing, so every commit on the branch is
+ * the builder's, and a summary of them filed as the review is someone else's
+ * work under the reviewer's name, offered as if it were a verdict. Observed on
+ * a phoclub PHO-130 qa_validation (2026-12-02): a live codex QA agent, quiet
+ * through a 30-minute E2E suite, was offered for recovery from the builder's
+ * 20 commits.
+ */
+const VERDICT_STEPS = new Set([
+  'qa_validation', 'code_review', 'security_audit', 'ac_verification', 'final_review',
+  'coverage_matrix', 'reviewing', 'team_review',
+]);
+
+/**
  * Does this agent have work worth recovering rather than redoing?
  * @param {object} facts   from the caller's git inspection
  * @param {string} [role]  the agent's role — a planner is never git-recoverable
+ * @param {string} [step]  the step it ran in — a review or validation never is
  */
-function hasRecoverableWork(facts, role) {
+function hasRecoverableWork(facts, role, step) {
   if (isPlanningRole(role)) return false;
+  if (VERDICT_STEPS.has(step)) return false;
   return !!(facts && Array.isArray(facts.commits) && facts.commits.length > 0);
 }
 
@@ -129,4 +148,4 @@ function buildWorkSummary(facts) {
   return lines.join('\n');
 }
 
-module.exports = { hasRecoverableWork, buildWorkSummary, isReconstructed, isPlanningRole, PLANNING_ROLES };
+module.exports = { hasRecoverableWork, buildWorkSummary, isReconstructed, isPlanningRole, PLANNING_ROLES, VERDICT_STEPS };

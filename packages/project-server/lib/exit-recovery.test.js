@@ -116,3 +116,15 @@ test('missing churn numbers are omitted rather than printed as undefined', () =>
   assert.doesNotMatch(s, /undefined|NaN/);
   assert.doesNotMatch(s, /\*\*Churn:\*\*/);
 });
+
+test('a review or validation step is never recovered from git: its commits are the builder\'s', () => {
+  // phoclub PHO-130, 2026-12-02: a codex QA agent in qa_validation was offered
+  // for recovery from the builder's 20 commits.
+  const facts = { commits: Array.from({ length: 20 }, (_, i) => ({ sha: `s${i}`, subject: 'build' })) };
+  for (const step of ['qa_validation', 'code_review', 'security_audit', 'reviewing']) {
+    assert.equal(hasRecoverableWork(facts, 'QA', step), false, step);
+  }
+  // QA's own commits in qa_tests are its deliverable, and stay recoverable.
+  assert.equal(hasRecoverableWork(facts, 'QA', 'qa_tests'), true);
+  assert.equal(hasRecoverableWork(facts, 'Fullstack Dev', 'task_execution'), true);
+});
