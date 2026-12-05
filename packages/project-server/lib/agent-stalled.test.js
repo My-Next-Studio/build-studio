@@ -201,6 +201,30 @@ test('no dialog, no question', () => {
     assert.match(r.action, /relaunch/i);
   });
 
+  // deskrhythm DR-188, 2026-12-05: codex ended its turn in two seconds without
+  // running a command; its pane sat at a shell prompt for 20 minutes, reported
+  // as "waiting on the model".
+  test('a codex agent that exited without reporting is not waiting on the model', () => {
+    const r = classifyStalledAgent({
+      paneText: 'lars@mac deskrhythm % ', idleMs: 20 * MIN, hasFeedback: false, cli: 'codex',
+      modelLastActivityMs: NOW - 20 * MIN, now: NOW, exited: true,
+    });
+    assert.equal(r.reason, 'exited_not_reported');
+    assert.match(r.detail, /exited/);
+    assert.doesNotMatch(r.detail, /waiting on the model|nothing back from the model/);
+    assert.match(r.action, /relaunch/i);
+  });
+
+  test('an exit is confirmed before it is reported, and a report still wins', () => {
+    const early = classifyStalledAgent({ paneText: '', idleMs: 30 * 1000, hasFeedback: false, cli: 'codex', now: NOW, exited: true });
+    assert.equal(early, null, 'thirty seconds at a shell is inside the confirmation window');
+    const withReport = classifyStalledAgent({
+      paneText: '', idleMs: 5 * MIN, hasFeedback: false, hasRecoverableReport: true, cli: 'codex',
+      modelLastActivityMs: NOW - 5 * MIN, now: NOW, exited: true,
+    });
+    assert.equal(withReport.reason, 'finished_not_reported', 'Recover beats relaunch when the report survives');
+  });
+
   test('the rollout beats the pane log: a streaming codex agent is fine though its log is old', () => {
     const r = classifyStalledAgent({
       paneText: CODEX_PANE, idleMs: 15 * MIN, hasFeedback: false, cli: 'codex',

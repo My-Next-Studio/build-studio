@@ -973,6 +973,12 @@ function startServer(projectRoot, opts = {}) {
                 modelLastActivityMs,
                 now,
                 ownerConversation: transcriptRecovery.readOwnerConversation(agent),
+                // Only a non-interactive CLI reads this: its exit is otherwise
+                // indistinguishable from a model that stopped answering.
+                exited: agentStalled.NON_INTERACTIVE_CLIS.has(agent.cli) && agentRecovery.paneReturnedToShell({
+                  paneCommand: tmuxOps.paneCommand(target),
+                  hasLiveChild: tmuxOps.hasLiveDescendant(tmuxOps.panePid(target)),
+                }),
               });
               if (stalled) {
                 if (agent.stalledReason !== stalled.reason

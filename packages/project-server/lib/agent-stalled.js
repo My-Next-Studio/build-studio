@@ -250,7 +250,7 @@ const clock = (ms) => {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 };
 
-function classifyNonInteractive({ cli, idleMs, modelLastActivityMs, now, modelStallMs, hasRecoverableReport, waitConfirmMs }) {
+function classifyNonInteractive({ cli, idleMs, modelLastActivityMs, now, modelStallMs, hasRecoverableReport, waitConfirmMs, exited }) {
   // The model's own activity record (codex's rollout) beats the pane log: the
   // log only moves when a command finishes, the rollout moves as tokens stream.
   const silentMs = Number.isFinite(modelLastActivityMs) ? now - modelLastActivityMs : idleMs;
@@ -264,6 +264,19 @@ function classifyNonInteractive({ cli, idleMs, modelLastActivityMs, now, modelSt
       title: 'An agent finished but never reported',
       detail: `The ${cli} agent produced a complete report and stopped without posting it, so the step will wait indefinitely. Its own output is still recoverable.`,
       action: 'Use Recover on that agent to deliver its report, or relaunch the step.',
+    };
+  }
+  // The CLI has ended and the pane is back at a shell, with no report. Silence
+  // here is not a model that stopped answering: nothing is waiting on anything
+  // (deskrhythm DR-188, 2026-12-05: codex ended its turn in two seconds without
+  // running a command, and was reported for 20 minutes as "waiting on the
+  // model"). Same confirmation window as a finished agent.
+  if (exited && Number.isFinite(idleMs) && idleMs >= waitConfirmMs) {
+    return {
+      reason: 'exited_not_reported',
+      title: 'An agent ended without reporting',
+      detail: `The ${cli} agent has exited and its terminal is back at a shell prompt, without posting its report. It is not waiting for the model or for you.`,
+      action: 'Check its log and whether it committed anything, then relaunch the step. Relaunching starts a fresh agent; anything it already committed is kept.',
     };
   }
   if (!Number.isFinite(silentMs) || silentMs < modelStallMs) return null;
@@ -287,7 +300,7 @@ function classifyNonInteractive({ cli, idleMs, modelLastActivityMs, now, modelSt
 function classifyStalledAgent({
   paneText, idleMs, hasFeedback, hasRecoverableReport = false, waitConfirmMs = 2 * 60 * 1000,
   cli = null, modelLastActivityMs = null, now = Date.now(), modelStallMs = MODEL_STALL_MS,
-  ownerConversation = null,
+  ownerConversation = null, exited = false,
 }) {
   if (hasFeedback) return null;               // it reported; nothing to see
   const text = String(paneText || '');
@@ -308,7 +321,7 @@ function classifyStalledAgent({
   // Non-interactive agents: no prompt, no dialog, so none of the readings below
   // apply. Judge them on silence alone.
   if (NON_INTERACTIVE_CLIS.has(cli)) {
-    return classifyNonInteractive({ cli, idleMs, modelLastActivityMs, now, modelStallMs, hasRecoverableReport, waitConfirmMs });
+    return classifyNonInteractive({ cli, idleMs, modelLastActivityMs, now, modelStallMs, hasRecoverableReport, waitConfirmMs, exited });
   }
 
   if (!text.trim()) return null;              // unreadable pane proves nothing
@@ -423,6 +436,7 @@ const STALLED_REASON_TO_PANE_STATE = {
   awaiting_decision: 'waiting_for_answer',
   finished_not_reported: 'idle_at_prompt',
   agent_waiting: 'idle_at_prompt',
+  exited_not_reported: 'exited_to_shell',
   // model_stalled / agent_silent judge a non-interactive agent on silence, not
   // on its screen, so they have no pane_state.
 };

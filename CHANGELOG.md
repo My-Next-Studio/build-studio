@@ -21,6 +21,34 @@ that move underneath you without your having edited anything.
 
 ---
 
+## 2026-12-05 — An exited codex agent is no longer "waiting on the model"
+
+### Fixed
+
+- **A codex or opencode agent that exits without reporting is now reported as
+  exited.** Its terminal sat at a shell prompt while the dashboard said *An
+  agent is waiting on the model* and suggested waiting longer. It now says *An
+  agent ended without reporting*, two minutes after the exit, and points you
+  to its log and a relaunch. An agent whose report survives in its transcript
+  still gets *finished but never reported* and Recover.
+
+### Known issues
+
+- **Codex `gpt-6.2-sol` at effort `medium` can end its first turn at once**,
+  with no reasoning and no command, on a long execution prompt run without a
+  sandbox (as Build Studio runs workflow agents). Seen twice in a row on one
+  run; every run at `high` this week worked. If you hit it, set the group's
+  effort to `high` on the Model page.
+
+### Upgrade steps
+
+**In Build Studio** — `node packages/desktop/inject-resources.js --sync-only`,
+then restart the app.
+
+**In each managed project** — nothing to do.
+
+---
+
 ## 2026-12-04 — Dependency security updates; a default chain per project; agents' browsers are closed
 
 ### Added
