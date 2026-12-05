@@ -73,14 +73,22 @@ test('the folded rules reach builders and reviewers, not other roles', () => {
 // phoclub PHO-146, 2026-12-04: a defect in QA's own acceptance test went to the
 // builder, who may not edit it, for four fix rounds. QA now fixes its own tests
 // in validation, and the engine holds if it changes anything else.
-test('validation lets QA fix its own tests, and only its tests', () => {
+// deskrhythm DR-188, 2026-12-05: QA left an older PRD's test that the new PRD
+// made stale, and test files failing ktlint, as "not my test"; the builder may
+// not touch them either. QA owns every test-side failure, whoever wrote the test.
+test('validation lets QA fix test-side failures in the whole suite, and only tests', () => {
   const { isTestPath, qaNonTestChanges } = require('./owned-execution');
   const header = ownedReviewHeader({ testPlan: PLAN });
   assert.match(header, /A DEFECT IN ONE IS YOURS TO FIX, HERE/);
+  assert.match(header, /An existing test is stale/);
+  assert.match(header, /lint or format gate/);
+  assert.match(header, /Whoever wrote it, it is yours now/);
   assert.match(header, /### Acceptance tests fixed/);
   assert.match(header, /test\(qa\):/);
-  assert.match(ownedFixSection({ prdPath: 'p.md', findings: 'x' }), /QA fixes its own tests in the next validation round/);
-  assert.match(contractSection('QA'), /Your tests can be wrong too/);
+  const fix = ownedFixSection({ prdPath: 'p.md', findings: 'x' });
+  assert.match(fix, /A finding about a test, not the product, is QA's/);
+  assert.match(fix, /QA fixes tests in the next validation round/);
+  assert.match(contractSection('QA'), /A test-side failure is yours to fix, whoever wrote the test/);
 
   for (const f of ['apps/web/e2e/albums.spec.ts', 'apps/web/e2e/support/ui.ts', 'supabase/tests/rls.sql',
     'src/lib/notes.test.ts', 'ios/AppTests/FooTests.swift', 'docs/qa/suite-map.md',

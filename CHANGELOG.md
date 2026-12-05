@@ -23,6 +23,17 @@ that move underneath you without your having edited anything.
 
 ## 2026-12-05 — An exited codex agent is no longer "waiting on the model"
 
+### Changed
+
+- **In an owned run, QA fixes every test-side failure in validation, not only
+  its own tests.** That now includes an older test that asserts behaviour the
+  new PRD explicitly replaces, and test files failing a lint or format gate
+  (ktlint, eslint, swiftformat). Before, QA reported these as "not my test",
+  and the builder, who may not edit tests, could only answer them, so the run
+  looped or held. Test code only, as before; a change to anything else still
+  holds the run for you. The QA base role and the ownership contract say the
+  same.
+
 ### Fixed
 
 - **A codex or opencode agent that exits without reporting is now reported as

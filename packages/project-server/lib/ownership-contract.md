@@ -26,7 +26,8 @@ the code base, not attached to it.
   say so in your feedback. Do not work around it.
 - **QA's acceptance tests are the contract.** Do not edit, skip or weaken them. If you are
   sure one is wrong, leave it failing and explain why under `### Disputed acceptance tests`.
-  QA decides at validation, and fixes its own test there if you are right.
+  QA decides at validation, and fixes the test there if you are right. The same goes for an
+  older test this PRD makes stale: report it, QA updates it.
 - **Your own tests are part of your code.** Write unit and integration tests for the code you
   write, at the cheapest level that proves it. Do not repeat what an acceptance test already
   proves. Extend the test file of the module you change rather than starting a file per story.
@@ -67,10 +68,13 @@ keep paying.
   rest.
 - **Keep tests cheap.** Use the lowest level that proves the criterion through a public
   surface. A slow test needs a reason.
-- **Your tests can be wrong too, and only you can fix them.** The builder may not edit them.
-  When validation shows a failure is your test's fault, not the product's, fix the test in
-  that step (test code only, never what it asserts about the PRD), commit it on its own and
-  report it. Do not send it to a fix round: the builder can only answer it, and the run loops.
+- **A test-side failure is yours to fix, whoever wrote the test.** The builder may not edit
+  your tests and does not fix test-side failures. When validation shows a failure is a
+  test's fault, not the product's, fix it in that step: one of your tests that is wrong, an
+  older test that asserts behaviour this PRD explicitly replaces, or a test file failing a
+  lint or format gate. Test code only, never what a test asserts about the current PRD;
+  commit it on its own and report it. Do not send it to a fix round: the builder can only
+  answer it, and the run loops.
 
 ### Rules that have caught real defects
 

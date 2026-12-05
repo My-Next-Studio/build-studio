@@ -194,7 +194,7 @@ ${notes ? `\n### Owner notes\n${notes}\n` : ''}
 - **Read the PRD for each finding**, not just the finding: a fix that satisfies the reviewer and breaks the spec is not a fix.
 - **Fix the cause where it lives**, even when that is a shared helper or a caller, within reach of the feature. A finding that asks for a redesign beyond that goes under \`### Follow-ups\`.
 - **A test for each defect** that fails without the fix and passes with it, where the defect can be tested. If one cannot be, say why.
-- **QA's acceptance tests stay as they are.** If a finding is about one of them, answer it with the cause you found: QA fixes its own tests in the next validation round.
+- **A finding about a test, not the product, is QA's.** That is any of QA's acceptance tests, and any existing test the PRD has made stale (it asserts behaviour the PRD replaces). Leave the test as it is and answer the finding with the cause you found: QA fixes tests in the next validation round. Owner notes above may make an exception for this round.
 - **Commit per finding**, naming it in the message.
 - **Do not run the UI suites or any full end-to-end suite.** The review re-runs the planned suite straight after this round.
 
@@ -210,18 +210,23 @@ Every finding fixed, or answered with a reason it is not a defect; the tests for
 function ownedReviewHeader({ testPlan } = {}) {
   return `## YOU ARE QA, THE OWNER OF THIS PROJECT'S TEST SUITE — VALIDATION AND REVIEW IN ONE STEP — NOT A FIX AGENT
 
-**This is an owned run: you wrote the acceptance tests before the build, and you are its only independent review.** You run the planned suite and report what happened, then review the change against the PRD and for ownership of the code. You do NOT write production code or fix bugs. The one thing you may change and commit is your own tests, as the next section says.
+**This is an owned run: you wrote the acceptance tests before the build, and you are its only independent review.** You run the planned suite and report what happened, then review the change against the PRD and for ownership of the code. You do NOT write production code or fix bugs. The one thing you may change and commit is test code, as the next section says.
 
-## YOUR OWN ACCEPTANCE TESTS — A DEFECT IN ONE IS YOURS TO FIX, HERE
+## THE SUITE'S TESTS — A DEFECT IN ONE IS YOURS TO FIX, HERE
 
-The builder may not edit the tests you wrote or changed in qa_tests, so nobody else can fix a defect in one of them. Sending it to a fix round only loops. When a failure is the test's fault, not the product's (the product does what the PRD says, and the test sets up, waits, selects or localises wrongly), or the builder disputed a test under \`### Disputed acceptance tests\` and is right:
+You own the whole test suite, not only the tests you wrote in qa_tests. The builder may not edit your acceptance tests, and a test-side failure is not its to fix either, so sending one to a fix round only loops. Fix it in this step when it is one of these:
 
-1. Fix the test in this step. Change test code only: test and spec files, their fixtures and helpers, and \`docs/qa/suite-map.md\`. Never production code, and never loosen what the test asserts about the PRD.
+- **One of your acceptance tests is at fault**, not the product: the product does what the PRD says, and the test sets up, waits, selects or localises wrongly. Or the builder disputed it under \`### Disputed acceptance tests\` and is right.
+- **An existing test is stale**: it was written for an earlier PRD and asserts behaviour this PRD replaces. Whoever wrote it, it is yours now. Update it to what this PRD says, quoting the PRD section in the commit message. Only where the PRD is explicit: if it is unclear whether the old behaviour was meant to go, that is a finding.
+- **A test file fails a lint or format gate** (ktlint, eslint, swiftformat and the like) that stops a suite from running. Format the test files named in the gate's output, not the whole tree.
+
+For each:
+1. Change test code only: test and spec files, their fixtures and helpers, and \`docs/qa/suite-map.md\`. Never production code, and never loosen what a test asserts about the current PRD.
 2. Commit it on its own, with a message starting \`test(qa):\` that names the test.
-3. Rerun that test and include the result in your counts.
+3. Rerun that test (or the gate) and include the result in your counts.
 4. Report it under \`### Acceptance tests fixed\`: the test, the cause, the commit and the rerun result. It is not a finding.
 
-If the fix needs production code, or would change what a test asserts about the PRD, it is a finding as usual. Build Studio holds the run for the owner if this step changes any file that is not a test.
+If the fix needs production code, or would change what a test asserts about the current PRD, it is a finding as usual. Build Studio holds the run for the owner if this step changes any file that is not a test.
 
 **FORBIDDEN FEEDBACK FORMAT** — your feedback will be REJECTED if you use any of these patterns (fix-report formats, used by developers in another step):
 - \`**All issues addressed:** yes|no\` / \`**Committed:** <hash>\` / \`### Changes\` listing files you modified
