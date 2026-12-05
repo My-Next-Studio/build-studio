@@ -297,6 +297,11 @@ ${severity} If the change is correct, integrated and tested, approve.`;
 function isTestPath(f) {
   return /\.(test|spec)\.(ts|js|tsx|jsx|mjs|cjs|mts|cts|swift|kt)$/.test(f)
     || /Tests\.(swift|kt)$/.test(f)
+    // JVM and Swift naming: FooTest.kt, FooSpec.scala (deskrhythm DR-188: an
+    // Android QA fix to its own instrumented tests was held as production code).
+    || /[A-Za-z0-9](Test|Tests|Spec)\.(kt|kts|java|scala|swift)$/.test(f)
+    // Gradle source sets: src/test/, src/androidTest/, src/testFixtures/, src/integrationTest/
+    || /(^|\/)src\/[A-Za-z]*(test|Test)[A-Za-z]*\//.test(f)
     || /(^|\/)(__tests__|__mocks__|__fixtures__|tests?|e2e|fixtures|mocks|test-fixtures|test-utils|test-helpers|test-data|testdata)\//.test(f)
     || /(^|\/)[^/]*Tests\//.test(f)
     || f === 'docs/qa/suite-map.md';

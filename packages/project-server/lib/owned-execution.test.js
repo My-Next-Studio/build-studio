@@ -83,10 +83,16 @@ test('validation lets QA fix its own tests, and only its tests', () => {
   assert.match(contractSection('QA'), /Your tests can be wrong too/);
 
   for (const f of ['apps/web/e2e/albums.spec.ts', 'apps/web/e2e/support/ui.ts', 'supabase/tests/rls.sql',
-    'src/lib/notes.test.ts', 'ios/AppTests/FooTests.swift', 'docs/qa/suite-map.md']) {
+    'src/lib/notes.test.ts', 'ios/AppTests/FooTests.swift', 'docs/qa/suite-map.md',
+    'android/app/src/androidTest/kotlin/com/x/HistoryScreenComposeSmokeTest.kt',
+    'android/app/src/androidTest/kotlin/com/x/support/ComposeHelpers.kt',
+    'android/core/src/test/kotlin/com/x/HistoryAggregationContractTest.kt',
+    'android/app/src/testFixtures/kotlin/com/x/Seed.kt', 'server/src/main/java/com/x/FooTest.java']) {
     assert.equal(isTestPath(f), true, f);
   }
-  for (const f of ['apps/web/src/lib/notes.ts', 'supabase/migrations/1_x.sql', 'docs/prds/PRD-1.md']) {
+  for (const f of ['apps/web/src/lib/notes.ts', 'supabase/migrations/1_x.sql', 'docs/prds/PRD-1.md',
+    'android/app/src/main/kotlin/com/x/HistoryScreen.kt', 'android/app/build.gradle.kts',
+    'android/app/src/main/kotlin/com/x/contest/Contest.kt']) {
     assert.equal(isTestPath(f), false, f);
   }
 

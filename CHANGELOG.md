@@ -31,6 +31,12 @@ that move underneath you without your having edited anything.
   agent ended without reporting*, two minutes after the exit, and points you
   to its log and a relaunch. An agent whose report survives in its transcript
   still gets *finished but never reported* and Recover.
+- **An owned run no longer holds an Android or JVM QA fix as production
+  code.** QA may fix its own tests in validation, but the check that it
+  changed only tests did not know `src/androidTest/`, `src/test/` or
+  `FooTest.kt`, so a two-line fix to an instrumented test held the run for you.
+  Gradle test source sets and `*Test`/`*Spec` files in Kotlin, Java, Scala and
+  Swift now count as tests.
 
 ### Known issues
 
