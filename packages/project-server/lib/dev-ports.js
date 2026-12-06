@@ -201,6 +201,18 @@ function reusableServers({ devCmds, projectRoot, worktreesPath, isListening, cwd
 }
 
 /**
+ * The dev servers a run starts itself. In the main checkout, none: the
+ * project's own server is reused when it runs (reusableServers), and one the
+ * run started would be a second `next dev` in the same app, which Next refuses,
+ * so the E2E runner could not start its own (phoclub PHO-046, 2026-12-05).
+ * In a worktree, every one the project's own servers do not already cover.
+ */
+function devServersToStart({ devCmds, reused = {}, inMainCheckout }) {
+  if (inMainCheckout) return [];
+  return (devCmds || []).filter((d) => !reused[d.name]);
+}
+
+/**
  * The dev-server ports a workflow may stop: those it started. A port it
  * borrowed from the project (`devServersReused`) is the project's server and
  * outlives the run.
@@ -234,5 +246,5 @@ module.exports = {
   WORKTREE_PORT_OFFSET, CLAIM_FRESH_MS,
   basePort, devServerRoles, devServerUrls, devUrlEnvLines, allocateDevPorts,
   claimsPath, readClaims, claimedByOther, writeClaims, portListening,
-  reusableServers, listenerCwds, ownedPorts,
+  reusableServers, devServersToStart, listenerCwds, ownedPorts,
 };

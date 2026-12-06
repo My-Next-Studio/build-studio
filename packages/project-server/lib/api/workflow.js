@@ -3018,7 +3018,14 @@ ${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}codex exec resume${da
     for (const [name, port] of Object.entries(reused)) {
       console.log(`[workflow] ${name}: using the project's own dev server on :${port} (the run is in the main checkout)`);
     }
-    const toStart = devCmds.filter((d) => !reused[d.name]);
+    // In the main checkout, never start one of our own either
+    // (devPorts.devServersToStart). QA is told no server was started and serves
+    // the app from the project's own configuration, as Playwright's webServer does.
+    const inMainCheckout = path.resolve(worktreePath) === path.resolve(projectRoot);
+    const toStart = devPorts.devServersToStart({ devCmds, reused, inMainCheckout });
+    for (const d of devCmds) {
+      if (inMainCheckout && !reused[d.name]) console.log(`[workflow] ${d.name}: not started (the run is in the main checkout; QA serves the app itself)`);
+    }
 
     // Choose every port before starting anything, so the frontend server can be
     // given the backend's URL (BACKEND_URL).

@@ -180,3 +180,16 @@ test('workflow.js borrows only in the main checkout, and never kills a borrowed 
   assert.doesNotMatch(SRC, /killSessionAndDevPorts\(wf\.sessionName, wf\.devServerPorts\)/);
   assert.match(SRC, /devPorts\.writeClaims\(claimsFile, started,/);
 });
+
+// phoclub PHO-046, 2026-12-05: with the project's own server down, the run
+// started one on :3100 in the main checkout. Next allows one `next dev` per app,
+// so Playwright's webServer could not start and QA ran no E2E, two rounds in a row.
+test('a run in the main checkout starts no dev server of its own', () => {
+  const { devServersToStart } = devPorts;
+  const devCmds = [{ name: 'web', port: 3000 }, { name: 'api', port: 4000 }];
+  assert.deepEqual(devServersToStart({ devCmds, reused: {}, inMainCheckout: true }), []);
+  assert.deepEqual(devServersToStart({ devCmds, reused: { web: 3000 }, inMainCheckout: true }), []);
+  assert.deepEqual(devServersToStart({ devCmds, reused: {}, inMainCheckout: false }).map((d) => d.name), ['web', 'api']);
+  assert.deepEqual(devServersToStart({ devCmds, reused: { web: 3000 }, inMainCheckout: false }).map((d) => d.name), ['api']);
+  assert.match(SRC, /devPorts\.devServersToStart\(\{ devCmds, reused, inMainCheckout \}\)/);
+});

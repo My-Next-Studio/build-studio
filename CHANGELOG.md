@@ -21,6 +21,28 @@ that move underneath you without your having edited anything.
 
 ---
 
+## 2026-12-06 — A run in the main checkout no longer starts its own dev server
+
+### Changed
+
+- **A run in the project's main checkout starts no dev server of its own.**
+  If the project's own dev server is running, the run still uses it. If it is
+  not, the run used to start one on the configured port + 100 in the same
+  folder; Next allows one `next dev` per app, so the E2E runner could not
+  start its own and QA reported the E2E specs as *could not run*, round after
+  round. Now QA's prompt says no server was started, and QA serves the app from
+  the project's own configuration (Playwright's `webServer`, a `dev` script).
+  Runs in a worktree are unchanged.
+
+### Upgrade steps
+
+**In Build Studio** — `node packages/desktop/inject-resources.js --sync-only`,
+then restart the app.
+
+**In each managed project** — nothing to do.
+
+---
+
 ## 2026-12-05 — An exited codex agent is no longer "waiting on the model"
 
 ### Changed
