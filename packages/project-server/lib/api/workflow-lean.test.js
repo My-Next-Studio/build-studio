@@ -718,3 +718,41 @@ test('recovery: a running QA agent is not offered, and recovering it is refused'
     assert.match(rec2.body.error, /delivers a verdict/);
   } finally { await srv.close(); repo.clean(); }
 });
+
+// Owner notes for QA (lib/qa-owner-notes.js). Past the cap the next agent is
+// QA itself, so the notes are kept for that round (phoclub PHO-046, 2026-12-06:
+// the owner's go-ahead could only be typed into the terminal, and arrived late).
+test('continuing past the review cap keeps the notes for the next QA round', async () => {
+  const repo = makeFixtureRepo();
+  const srv = await mountRouter(repo.root);
+  try {
+    await srv.post('/api/workflow/start', { type: 'execution', input: 'LS-002', preset: 'owned' });
+    const wf = srv.state.loadWorkflow();
+    wf.round = 6;
+    wf.fixSource = 'qa_validation';
+    wf.currentStep = 'review_cap_reached';
+    wf.steps.review_cap_reached = { status: 'blocked', cap: 'qa_validation', rounds: 6 };
+    wf.steps.qa_validation = { status: 'completed', agents: [{ role: 'QA', window: 'qa-validate-r6', status: 'done', feedback: BLOCKING_QA }] };
+    srv.state.saveWorkflow(wf);
+
+    const res = await srv.post('/api/workflow/advance', { action: 'another_round', notes: 'Fix your E2E specs; you may reset the local DB.' });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const after = srv.state.loadWorkflow();
+    assert.equal(after.currentStep, 'qa_validation');
+    assert.match(after.qaOwnerNotes.text, /reset the local DB/);
+    assert.equal(after.qaOwnerNotes.source, 'review cap');
+  } finally { await srv.close(); repo.clean(); }
+});
+
+test('send to devs keeps qaNotes for the QA round after the fix, and notes stay with the devs', async () => {
+  const repo = makeFixtureRepo();
+  const srv = await mountRouter(repo.root);
+  try {
+    await atQaWithReport(srv, BLOCKING_QA);
+    const res = await srv.post('/api/workflow/advance', { action: 'send_to_devs', notes: 'devs: fix the label', qaNotes: 'QA: re-run J1 only' });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const after = srv.state.loadWorkflow();
+    assert.equal(after.qaOwnerNotes.text, 'QA: re-run J1 only');
+    assert.doesNotMatch(after.qaOwnerNotes.text, /devs: fix the label/);
+  } finally { await srv.close(); repo.clean(); }
+});

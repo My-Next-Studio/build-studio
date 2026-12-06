@@ -46,6 +46,20 @@ function unchangedSinceLastQa(cwd, lastQaReport) {
   return lastQaReport;
 }
 
+/**
+ * The record of a QA round, taken when it reports. `head` is the commit
+ * checked out NOW, not the one the round started from: an owned QA round
+ * commits fixes to its own tests, and those commits are part of the state it
+ * signed off. Recording the start commit made the next round see QA's own
+ * test commits as a change by the fix round, so a fix round that changed
+ * nothing never tripped the hold, and the run looped to the review cap
+ * (phoclub PHO-046 rounds 5-6, 2026-12-06). `startHead` is the fallback when
+ * git cannot be read.
+ */
+function qaReportRecord({ cwd, round, startHead, feedback }) {
+  return { round: round || 1, head: headOf(cwd) || startHead || null, feedback: String(feedback || '') };
+}
+
 /** The prompt section for a round whose code is unchanged since `last`. */
 function unchangedRoundSection({ round, last, fixFeedback }) {
   const prev = last.round || round - 1;
@@ -66,4 +80,4 @@ Round ${prev}'s fix made no change to the code: \`git diff ${short} HEAD\` is em
 ${report}${fixFeedback ? `\n\n### Round ${prev} fix report (context only):\n${fixFeedback}` : ''}`;
 }
 
-module.exports = { headOf, unchangedSinceLastQa, unchangedRoundSection, REPORT_MAX_CHARS };
+module.exports = { headOf, unchangedSinceLastQa, unchangedRoundSection, qaReportRecord, REPORT_MAX_CHARS };

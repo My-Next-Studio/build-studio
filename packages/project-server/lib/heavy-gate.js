@@ -49,6 +49,11 @@ const HEAVY_COMMANDS = [
   ['xcodebuild', /\bxcodebuild\b/],
   ['gradle', /\bgradlew?\b/],
   ['npm script', /\b(npm|pnpm|yarn|bun)\s+(run\s+)?(lint|test|build|typecheck|type-check|check|e2e)(:[\w:-]+)?\b/],
+  // A device boot holds GBs for as long as it runs, not only while a command
+  // does. An Android emulator, an iOS simulator and other projects' stacks
+  // together ran the Mac out of memory and it restarted (2026-12-05). Project
+  // test runners that boot one (run-deskrhythm-tests.sh) count too.
+  ['device boot', /\b(emulator\s+-avd|simctl\s+boot)\b|(^|[\s/])run-[\w-]*tests\.sh\b/],
 ];
 
 // Processes already running. Matched on the worker binary, so `npx eslint`
@@ -61,6 +66,8 @@ const HEAVY_PROCESSES = [
   /playwright(\.js|\/cli\.js)?\s+test\b/,
   /next\/dist\/bin\/next\s+build|\bnext\s+build\b/,
   /^\S*xcodebuild\s/,
+  // A running Android emulator (the qemu process, not the launcher).
+  /(^|\/)qemu-system-[\w-]+\s.*-avd\s/,
 ];
 
 function stripQuoted(command) {

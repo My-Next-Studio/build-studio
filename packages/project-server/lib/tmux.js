@@ -1,4 +1,5 @@
 const { execSync, execFileSync: rawExecFileSync, spawnSync } = require('child_process');
+const { deliverMessage } = require('./agent-input');
 
 // Note: Uses execSync for tmux shell commands, matching the existing example-web
 // codebase patterns. All inputs are from project config (not user input).
@@ -545,10 +546,28 @@ function createTmuxOps(config) {
     execFileSync('tmux', ['send-keys', '-t', target, ...keys]);
   }
 
-  function sendMessage(target, message) {
-    execFileSync('tmux', ['set-buffer', '-b', 'agent-msg', message]);
-    execFileSync('tmux', ['paste-buffer', '-t', target, '-b', 'agent-msg']);
-    execFileSync('tmux', ['send-keys', '-t', target, 'Enter']);
+  /**
+   * Paste a message into an agent's input box and submit it, confirming the
+   * box emptied (see agent-input.js for why a bare paste + Enter is not
+   * enough). Resolves to { submitted: true|false|null, enters }; null means
+   * the pane shows no input box to check. Never rejects.
+   */
+  async function sendMessage(target, message) {
+    try {
+      return await deliverMessage(message, {
+        // -p: bracketed paste when the CLI asked for it, so the newlines in a
+        // long message stay in the box instead of each acting as Enter.
+        paste: (text) => {
+          execFileSync('tmux', ['set-buffer', '-b', 'agent-msg', text]);
+          execFileSync('tmux', ['paste-buffer', '-p', '-t', target, '-b', 'agent-msg']);
+        },
+        enter: () => execFileSync('tmux', ['send-keys', '-t', target, 'Enter']),
+        capture: () => capturePane(target, 40),
+      });
+    } catch (e) {
+      console.warn(`[tmux] message to ${target} failed: ${e.message}`);
+      return { submitted: false, enters: 0, error: e.message };
+    }
   }
 
   /**

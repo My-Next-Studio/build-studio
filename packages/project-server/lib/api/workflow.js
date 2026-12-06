@@ -57,6 +57,7 @@ const suiteGuardrail = require('../suite-guardrail');
 const uncommittedWork = require('../uncommitted-work');
 const { itemsFiledOnBranch } = require('../filed-on-branch');
 const qaUnchangedLib = require('../qa-unchanged');
+const qaOwnerNotes = require('../qa-owner-notes');
 const awaitingOwner = require('../awaiting-owner');
 const { PREPARATION_OWNER_STEPS } = awaitingOwner;
 const jsTestScope = require('../js-test-scope');
@@ -1960,7 +1961,7 @@ function createWorkflowRouter(config, state, gitOps, tmuxOps, broadcast) {
     // What this QA round tested and found, for the next round: if the fix
     // changes nothing, that round carries this forward (lib/qa-unchanged.js).
     if (sourceStep === 'qa_validation') {
-      wf.lastQaReport = { round: wf.round || 1, head: wf.qaTestedHead || null, feedback: String(feedback || '') };
+      wf.lastQaReport = qaUnchangedLib.qaReportRecord({ cwd: projectRoot, round: wf.round, startHead: wf.qaTestedHead, feedback });
     }
     if (lean.isLean(wf)) return launchLeanFix(wf, feedback, notes);
     wf.currentStep = 'fix_plan';
@@ -5637,6 +5638,8 @@ ${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}codex exec resume${da
       const step = wf.steps[wf.currentStep];
       if (!step) return res.status(400).json({ error: 'no step to relaunch' });
       console.log(`[workflow] Relaunching step=${wf.currentStep}`);
+      // Notes with a QA relaunch are for the relaunched QA round (qa-owner-notes.js).
+      if (wf.currentStep === 'qa_validation') qaOwnerNotes.stash(wf, req.body.qaNotes || notes, { source: 'relaunch' });
       // A relaunch is the owner's "fixed it, try again", the same as re-enabling
       // auto-advance. Without this the refusal pause from the PREVIOUS attempt
       // survives it: the relaunched step finishes, the tick silently skips it
@@ -8259,6 +8262,8 @@ Fix only the issues raised. Commit your changes.`,
       if (action === 'approve' || action === 'another_round') {
         wf.steps.review_cap_reached.status = 'skipped';
         restartCapBudget(wf);
+        // Past the cap the next agent is QA itself: notes are for that round.
+        if (source === 'qa_validation') qaOwnerNotes.stash(wf, body.qaNotes || notes, { source: 'review cap' });
         wf.currentStep = source;
         wf.steps[source] = { status: 'pending', agents: [] };
         state.saveWorkflow(wf);
@@ -9711,6 +9716,11 @@ Report honestly. Note: this step does NOT block — even Approved: no advances t
         if (fixFeedback && lean.isLean(wf)) qaRoundContext2 += '\n\n(This section covers the test run. Reviewing the fixes themselves is Part 2, at the end of this prompt.)';
       }
 
+      // Owner notes for this round (lib/qa-owner-notes.js): taken once, shown
+      // at the top of the prompt, and kept on the step for the record.
+      const qaOwnerTaken = qaOwnerNotes.take(wf);
+      if (qaOwnerTaken.record) console.log(`[workflow] qa_validation round ${wf.round || 1}: carries owner notes (${qaOwnerTaken.record.text.length} chars)`);
+
       // Check if PRD has visual designs and playwright-cli is enabled
       let qaVisualSection2 = '';
       const hasBrowserTesting2 = config.features && config.features.playwright_cli;
@@ -9993,7 +10003,7 @@ xcodebuild test \\\\
 You are QA. **Your job is to RUN the test suite and report test outcomes — nothing else.**`;
       const qaAgent = [{
         role: 'QA', window: 'qa-validate', status: 'pending', reportFeedback: true,
-        instruction: `${qaHeader}\n\nPRD path: ${wf.prdPath}\nUse the /${skill} skill.${browserSkillRef2}${testFileList2}${e2eAlreadyRan ? e2eInstruction : ''}${qaRoundContext2}\n\n## DO NOT DO THESE THINGS\n\n- **Do NOT review companion-spec methodology or quality.** That is a team_review concern. Your feedback must contain test results (e.g. \`N passed\`, \`M failed\`), not spec critique. The approval gate REJECTS feedback that lacks recognizable test output.\n- **Do NOT skip running tests in favor of static review.** ${qaUnchanged ? 'This round re-runs only the checks behind the open findings (see RE-VALIDATION above); run those, and carry the rest forward as that section says.' : 'If you cannot run the test command (missing toolchain, broken environment), report the exact failure verbatim and stop — do not substitute a spec review for missing test output.'}\n- **Do NOT pass \`-resultBundlePath\` to xcodebuild.** It routes output to the .xcresult bundle instead of stdout, making the test counts invisible to you and to the approval gate. Default stdout reporting is what the gate parses.${gateBlocked.GATE_BLOCKED_INSTRUCTIONS}${awaitingOwner.AWAITING_OWNER_INSTRUCTIONS}${devServerSection}${preTestSection}${iosTestingSection}${qaScopeSection}${jsScopeSection}${deviceSuitesSection}\n\n## VALIDATION STEPS — RUN IN ORDER\n\n**Do NOT read companion-spec files (docs/qa/*.md, docs/adrs/*.md, docs/ux/*.md, etc.) at all in this step.** They were already validated in the companion_specs step before execution started. Reading them is what causes you to drift into methodology review instead of running tests. If you find yourself opening a spec file, STOP and run tests instead.\n\n1. **Run the test suite FIRST.** Use the project's native test command:\n   - JS/TS projects: ${jsScopeSection ? 'the scoped commands in QA SCOPE — CHANGED JS TESTS ONLY above, NOT \`npm test\`. ' : e2eScopeLib.qaSuiteClause(config)}${playwrightConfigs.length ? (e2eChanged ? `Playwright is configured (${playwrightConfigs.join(', ')}): use that config in step 3, not here.` : `Playwright is configured (${playwrightConfigs.join(', ')}): run it for E2E with that config.`) : 'This project has **no Playwright config**: do NOT run \\`npx playwright test\\`. Browser tests, if any, run through the scripts above. A runner the project does not use is not a check that could not run.'}\n   - iOS/Swift projects: \`xcodebuild test -scheme <SchemeName> -destination 'platform=iOS Simulator,name=iPhone 15'\` (or the equivalent for the project's scheme)\n   - Android/Kotlin projects: \`./gradlew test\` (unit) and \`./gradlew connectedAndroidTest\` (instrumented)\n2. **Report ALL test counts** in the format the approval gate expects: include at least one of \`**Tests passed:** N/M\`, \`N passed\`, \`N failed\`, or the native runner's "Executed N tests, with M failures" line. Without this, the gate will reject your feedback.\n3. ${e2eAlreadyRan ? 'E2E tests were already run during task execution (see results above) — skip unless re-run is needed' : e2eScopeLib.qaE2eStep(config, wf.defaultBranch || 'main')}\n${visualSmokeSection2}\n\n## TEST DATA CLEANUP — MANDATORY\nAfter ALL tests finish (pass or fail), delete every test record created during this run.\n- Test users (emails matching \`test-*@example.com\` or \`preflight@example.com\`)\n- Test events, sessions, and any other DB rows created by tests\n- Use the project's delete endpoints or direct DB queries\n- Verify cleanup: query the DB and confirm test records are gone\n- Report cleanup status in your feedback (e.g., "Cleaned up 12 test users, 3 test events")\nDo NOT leave test data behind — it accumulates across runs and pollutes the database.\n\n## IMPORTANT\n- If tests fail, report the EXACT failure output — do not summarize\n- Distinguish between PRD test failures (blocking) and pre-existing failures (non-blocking)\n- Do NOT fix code — only report what fails${qaVisualSection2}`,
+        instruction: `${qaHeader}${qaOwnerTaken.section}\n\nPRD path: ${wf.prdPath}\nUse the /${skill} skill.${browserSkillRef2}${testFileList2}${e2eAlreadyRan ? e2eInstruction : ''}${qaRoundContext2}\n\n## DO NOT DO THESE THINGS\n\n- **Do NOT review companion-spec methodology or quality.** That is a team_review concern. Your feedback must contain test results (e.g. \`N passed\`, \`M failed\`), not spec critique. The approval gate REJECTS feedback that lacks recognizable test output.\n- **Do NOT skip running tests in favor of static review.** ${qaUnchanged ? 'This round re-runs only the checks behind the open findings (see RE-VALIDATION above); run those, and carry the rest forward as that section says.' : 'If you cannot run the test command (missing toolchain, broken environment), report the exact failure verbatim and stop — do not substitute a spec review for missing test output.'}\n- **Do NOT pass \`-resultBundlePath\` to xcodebuild.** It routes output to the .xcresult bundle instead of stdout, making the test counts invisible to you and to the approval gate. Default stdout reporting is what the gate parses.${gateBlocked.GATE_BLOCKED_INSTRUCTIONS}${awaitingOwner.AWAITING_OWNER_INSTRUCTIONS}${devServerSection}${preTestSection}${iosTestingSection}${qaScopeSection}${jsScopeSection}${deviceSuitesSection}\n\n## VALIDATION STEPS — RUN IN ORDER\n\n**Do NOT read companion-spec files (docs/qa/*.md, docs/adrs/*.md, docs/ux/*.md, etc.) at all in this step.** They were already validated in the companion_specs step before execution started. Reading them is what causes you to drift into methodology review instead of running tests. If you find yourself opening a spec file, STOP and run tests instead.\n\n1. **Run the test suite FIRST.** Use the project's native test command:\n   - JS/TS projects: ${jsScopeSection ? 'the scoped commands in QA SCOPE — CHANGED JS TESTS ONLY above, NOT \`npm test\`. ' : e2eScopeLib.qaSuiteClause(config)}${playwrightConfigs.length ? (e2eChanged ? `Playwright is configured (${playwrightConfigs.join(', ')}): use that config in step 3, not here.` : `Playwright is configured (${playwrightConfigs.join(', ')}): run it for E2E with that config.`) : 'This project has **no Playwright config**: do NOT run \\`npx playwright test\\`. Browser tests, if any, run through the scripts above. A runner the project does not use is not a check that could not run.'}\n   - iOS/Swift projects: \`xcodebuild test -scheme <SchemeName> -destination 'platform=iOS Simulator,name=iPhone 15'\` (or the equivalent for the project's scheme)\n   - Android/Kotlin projects: \`./gradlew test\` (unit) and \`./gradlew connectedAndroidTest\` (instrumented)\n2. **Report ALL test counts** in the format the approval gate expects: include at least one of \`**Tests passed:** N/M\`, \`N passed\`, \`N failed\`, or the native runner's "Executed N tests, with M failures" line. Without this, the gate will reject your feedback.\n3. ${e2eAlreadyRan ? 'E2E tests were already run during task execution (see results above) — skip unless re-run is needed' : e2eScopeLib.qaE2eStep(config, wf.defaultBranch || 'main')}\n${visualSmokeSection2}\n\n## TEST DATA CLEANUP — MANDATORY\nAfter ALL tests finish (pass or fail), delete every test record created during this run.\n- Test users (emails matching \`test-*@example.com\` or \`preflight@example.com\`)\n- Test events, sessions, and any other DB rows created by tests\n- Use the project's delete endpoints or direct DB queries\n- Verify cleanup: query the DB and confirm test records are gone\n- Report cleanup status in your feedback (e.g., "Cleaned up 12 test users, 3 test events")\nDo NOT leave test data behind — it accumulates across runs and pollutes the database.\n\n## IMPORTANT\n- If tests fail, report the EXACT failure output — do not summarize\n- Distinguish between PRD test failures (blocking) and pre-existing failures (non-blocking)\n- Do NOT fix code — only report what fails${qaVisualSection2}`,
       }];
 
       // Launch the agent with the suite result appended. Shared by the direct
@@ -10018,6 +10028,7 @@ You are QA. **Your job is to RUN the test suite and report test outcomes — not
       const launchQaAgent = (suiteSection) => {
         const agents = [{ ...qaAgent[0], instruction: qaAgent[0].instruction + (suiteSection || '') + leanReview }];
         wf.steps.qa_validation.status = 'running';
+        if (qaOwnerTaken.record) wf.steps.qa_validation.ownerNotes = qaOwnerTaken.record;
         wf.steps.qa_validation.agents = launchWorkflowAgents(wf, agents, { useWorktrees: false, cwd: projectRoot });
         state.saveWorkflow(wf);
       };
@@ -10987,6 +10998,9 @@ Before adding new entries, scan existing files in docs/learnings/:
 
     if (wf.currentStep === 'qa_validation' && action === 'send_to_devs') {
       const qaFeedback = (wf.steps.qa_validation.agents || []).filter(a => a.feedback).map(a => a.feedback).join('\n\n');
+      // `notes` go to the devs; `qaNotes` wait for the QA round after the fix.
+      // Kept only once the fix round is actually launched (see below).
+      const stashQaNotes = () => qaOwnerNotes.stash(wf, body.qaNotes, { source: 'send to devs' });
       // Refuse to launch fix_plan with empty source feedback. Usually means the
       // qa_validation agent stalled or errored before submitting structured
       // feedback (mirrors the relaunch guard below). Without findings to triage,
@@ -11007,6 +11021,7 @@ Before adding new entries, scan existing files in docs/learnings/:
           at: new Date().toISOString(), step: 'qa_validation', round: wf.round || 1,
           reason: body.overrideReason || 'owner-directed fix round without a QA report',
         });
+        stashQaNotes();
         launchFixPlan(wf, 'qa_validation',
           '## QA\n\nNo QA report this round: the owner stopped the suite and directs this fix round. Work from the owner notes. The next qa_validation round re-tests.',
           notes, prdId);
@@ -11046,6 +11061,7 @@ Before adding new entries, scan existing files in docs/learnings/:
       const qaBlocked = gateBlocked.parseGateBlocked(qaFeedback);
       const defectsToo = qaBlocked && gateBlocked.blockingCount(qaFeedback) > 0;
       if (defectsToo) {
+        stashQaNotes();
         launchFixPlan(wf, 'qa_validation', qaFeedback + gateBlocked.plannerNoteForBlockedGate(qaBlocked.reason) + ownerNote, notes, prdId);
         return res.json({ workflow: wf });
       }
@@ -11058,6 +11074,7 @@ Before adding new entries, scan existing files in docs/learnings/:
           gateBlocked: qaBlocked,
         });
       }
+      stashQaNotes();
       launchFixPlan(wf, 'qa_validation', qaFeedback + ownerNote, notes, prdId);
       return res.json({ workflow: wf });
     }
@@ -11594,6 +11611,8 @@ ${FIX_EXECUTION_EFFICIENCY_INSTRUCTIONS}${STRUCTURED_FEEDBACK_INSTRUCTIONS}`,
         wf.steps.review_cap_reached.status = 'skipped';
         restartCapBudget(wf);
         const capReturnTo = fixReturnStep(wf);
+        // Past the cap the next agent is QA itself: notes are for that round.
+        if (capReturnTo === 'qa_validation') qaOwnerNotes.stash(wf, body.qaNotes || notes, { source: 'review cap' });
         wf.currentStep = capReturnTo;
         wf.steps[capReturnTo] = { status: 'pending', agents: [] };
         state.saveWorkflow(wf);

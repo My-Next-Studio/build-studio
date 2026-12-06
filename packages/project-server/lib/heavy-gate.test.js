@@ -156,3 +156,23 @@ test('workflow.js passes the hook settings to both the start and the resume scri
   assert.match(src, /claude --resume \$\{cliSessionId\}[^\n]*\$\{settingsFlag\}/);
   assert.match(src, /config\.heavy_gate !== false/);
 });
+
+// 2026-12-05: an emulator, a simulator and other projects' stacks restarted
+// the Mac. A device boot is a heavy job, and a running emulator counts as one.
+test('heavyJob counts a device boot and a project test runner that boots one', () => {
+  assert.equal(gate.heavyJob('/Volumes/Extern/android-sdk/emulator/emulator -avd dr_api36_target -no-window &'), 'device boot');
+  assert.equal(gate.heavyJob('xcrun simctl boot "iPhone 17"'), 'device boot');
+  assert.equal(gate.heavyJob('android/scripts/run-deskrhythm-tests.sh >/tmp/t.log 2>&1'), 'device boot');
+  assert.equal(gate.heavyJob('ANDROID_HOME="$sdk" android/scripts/run-deskrhythm-tests.sh'), 'device boot');
+  assert.equal(gate.heavyJob('android emulator list'), null);
+});
+
+test('countHeavyProcesses counts a running emulator once, not its launcher or helpers', () => {
+  const ps = [
+    '/Volumes/Extern/android-sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64-headless -avd dr_api36_target -no-window -no-boot-anim',
+    '/Volumes/Extern/android-sdk/emulator/emulator -avd dr_api36_target -no-window',
+    '/Volumes/Extern/android-sdk/emulator/netsimd --logs',
+    '/Volumes/Extern/android-sdk/platform-tools/adb -L tcp:5037 fork-server server',
+  ].join('\n');
+  assert.equal(gate.countHeavyProcesses(ps), 1);
+});

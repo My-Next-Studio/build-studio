@@ -9,7 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { headOf, unchangedSinceLastQa, unchangedRoundSection, REPORT_MAX_CHARS } = require('./qa-unchanged');
+const { headOf, unchangedSinceLastQa, unchangedRoundSection, qaReportRecord, REPORT_MAX_CHARS } = require('./qa-unchanged');
 
 const REPORT = '**Approved:** no\n**Blocking:** 1\n**Tests passed:** 5655/5685\n\n### Findings\n1. BLOCKING: `node scripts/gates/go-live dist` exits 1.';
 
@@ -82,4 +82,29 @@ test('a long report is truncated', () => {
   const s = unchangedRoundSection({ round: 3, last: { round: 2, head: 'a'.repeat(40), feedback: long }, fixFeedback: '' });
   assert.match(s, /\[… report truncated\]/);
   assert.doesNotMatch(s, /fix report/);
+});
+
+// phoclub PHO-046 rounds 5-6 (2026-12-06): QA committed fixes to its own tests,
+// then reported; the fix round after it committed nothing. The record must
+// carry QA's commits, or the next round sees them as the fix round's change.
+test("QA's own test commits are part of its round: a fix round that changes nothing after them is unchanged", () => {
+  const { root, g, clean } = repo();
+  try {
+    const startHead = headOf(root);
+    fs.writeFileSync(path.join(root, 'app.spec.js'), 'test fixed by QA\n');
+    g('add', '-A');
+    g('commit', '-q', '-m', 'test(qa): fix own spec');
+    const record = qaReportRecord({ cwd: root, round: 5, startHead, feedback: REPORT });
+    assert.equal(record.head, headOf(root));
+    assert.notEqual(record.head, startHead);
+    // The fix round commits nothing: the next round is unchanged.
+    assert.deepEqual(unchangedSinceLastQa(root, record), record);
+  } finally { clean(); }
+});
+
+test('qaReportRecord falls back to the start commit when git cannot be read', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-unchanged-nogit-'));
+  try {
+    assert.deepEqual(qaReportRecord({ cwd: dir, round: 2, startHead: 'abc123', feedback: 'x' }), { round: 2, head: 'abc123', feedback: 'x' });
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

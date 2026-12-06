@@ -21,9 +21,38 @@ that move underneath you without your having edited anything.
 
 ---
 
-## 2026-12-06 — A run in the main checkout no longer starts its own dev server
+## 2026-12-06 — QA loops stop at the hold, owner notes reach QA, no dev server in the main checkout
+
+### Added
+
+- **Notes for the next QA round.** Notes given when you relaunch
+  `qa_validation`, or when you continue past the review cap into another QA
+  round, now reach that QA agent: they open its prompt under *Owner notes for
+  this round*, and the step keeps them for the record. Before, they were
+  dropped, and the only way to tell QA something (permission to reset a local
+  database to run its E2E specs, say) was to type into its terminal after it
+  started. When sending a QA round back to the devs, `notes` still go to the
+  devs; the API's new `qaNotes` field holds a note for the QA round after the
+  fix. The hub's notes box needs no change.
 
 ### Changed
+
+- **Device boots count as heavy jobs.** The memory brake that delays an
+  agent's heavy commands when the Mac is short of memory now also delays
+  booting an Android emulator (`emulator -avd`), an iOS simulator
+  (`simctl boot`) or a project test runner named `run-*tests.sh`, and counts
+  a running emulator as a heavy job. An emulator, a simulator and other
+  projects' stacks together ran a 16 GB Mac out of memory and it restarted.
+  The brake still only delays, for at most 3 minutes, and still applies only
+  to Claude agents.
+- **A message sent to an agent is confirmed.** `POST
+  /api/terminal/workflow/:role/message` pasted the text and pressed Enter at
+  once; the Enter could land while the CLI was still taking the paste in, and
+  the message sat unsent in the agent's input box with nothing saying so. It
+  now waits for the paste to show, presses Enter, checks the input box
+  emptied, and presses Enter once more if not. The response carries
+  `submitted` (`false`: still in the box, `null`: the pane has no input box to
+  check) and `ok` is false when it did not go through.
 
 - **A run in the project's main checkout starts no dev server of its own.**
   If the project's own dev server is running, the run still uses it. If it is
@@ -33,6 +62,24 @@ that move underneath you without your having edited anything.
   round. Now QA's prompt says no server was started, and QA serves the app from
   the project's own configuration (Playwright's `webServer`, a `dev` script).
   Runs in a worktree are unchanged.
+
+### Fixed
+
+- **A QA round that loops on its own tests now stops at the hold.** When a
+  fix round changes nothing and QA still blocks, auto-advance holds the run for
+  you instead of sending it back to the devs again. In an owned run that hold
+  never fired: QA commits fixes to its own tests during validation, and those
+  commits counted as the fix round's change, so the run went round to the
+  review cap with no code changing in between. The QA round's record is now
+  taken when it reports, including its own commits.
+
+### Known issues
+
+- **The memory brake does not cover Codex agents.** It is a Claude Code hook.
+  Codex supports hooks too, but runs a project's hooks only after you have
+  reviewed and trusted each one, or with a flag that skips that review, so it
+  is not installed for them yet. A Codex builder can still boot an emulator
+  into a full machine.
 
 ### Upgrade steps
 

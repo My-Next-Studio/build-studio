@@ -142,7 +142,7 @@ function createTerminalRouter(config, state, tmuxOps) {
   });
 
   // Workflow message sending
-  router.post('/workflow/:role/message', (req, res) => {
+  router.post('/workflow/:role/message', async (req, res) => {
     const { role } = req.params;
     const { message } = req.body;
     if (!message) return res.status(400).json({ error: 'message required' });
@@ -153,8 +153,10 @@ function createTerminalRouter(config, state, tmuxOps) {
     const agent = step.agents.find(a => a.role.toLowerCase() === role.toLowerCase() || a.window === role);
     if (!agent || !agent.window) return res.status(404).json({ error: `agent ${role} not found` });
     const target = `${wf.sessionName}:${agent.window}`;
-    tmuxOps.sendMessage(target, message);
-    res.json({ ok: true });
+    // `submitted` false: the text is still in the agent's input box, unsent.
+    // null: the pane has no input box to check (a shell, a non-interactive CLI).
+    const { submitted } = await tmuxOps.sendMessage(target, message);
+    res.json({ ok: submitted !== false, submitted });
   });
 
   // Run terminal capture
