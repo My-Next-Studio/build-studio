@@ -150,6 +150,74 @@ test('the hook lets light commands and anything malformed straight through', () 
   }
 });
 
+// Codex: the hook lives in the owner's ~/.codex/hooks.json (trusted once under
+// /hooks) and acts only for Build Studio's agents.
+function tmpCodexHome() {
+  return fs.mkdtempSync(path.join(require('os').tmpdir(), 'codex-home-'));
+}
+
+test('ensureCodexHook installs a Bash PreToolUse hook for agents only, keeping other hooks', () => {
+  const home = tmpCodexHome();
+  const other = { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'say done' }] }], PreToolUse: [{ matcher: 'apply_patch', hooks: [{ type: 'command', command: 'lint-patch' }] }] } };
+  fs.writeFileSync(path.join(home, 'hooks.json'), JSON.stringify(other));
+  const r = gate.ensureCodexHook({ codexHome: home, nodeBin: '/opt/node' });
+  assert.equal(r.status, 'installed');
+  const doc = JSON.parse(fs.readFileSync(path.join(home, 'hooks.json'), 'utf8'));
+  assert.deepEqual(doc.hooks.Stop, other.hooks.Stop);
+  assert.equal(doc.hooks.PreToolUse.length, 2);
+  const ours = doc.hooks.PreToolUse[1];
+  assert.equal(ours.matcher, 'Bash');
+  assert.match(ours.hooks[0].command, /^'\/opt\/node' '.*heavy-gate-hook\.js' --build-studio-agents-only$/);
+  assert.ok(ours.hooks[0].timeout * 1000 > gate.MAX_WAIT_MS);
+});
+
+test('ensureCodexHook leaves a working entry byte-for-byte alone, so Codex trust holds', () => {
+  const home = tmpCodexHome();
+  gate.ensureCodexHook({ codexHome: home, nodeBin: '/opt/node' });
+  const before = fs.readFileSync(path.join(home, 'hooks.json'), 'utf8');
+  // Another node path or checkout must not rewrite it: that would put it up for review again.
+  assert.equal(gate.ensureCodexHook({ codexHome: home, nodeBin: '/other/node' }).status, 'present');
+  assert.equal(fs.readFileSync(path.join(home, 'hooks.json'), 'utf8'), before);
+});
+
+test('ensureCodexHook repoints an entry whose script is gone', () => {
+  const home = tmpCodexHome();
+  gate.ensureCodexHook({ codexHome: home, nodeBin: '/opt/node', hookScript: '/gone/lib/heavy-gate-hook.js' });
+  assert.equal(gate.ensureCodexHook({ codexHome: home, nodeBin: '/opt/node' }).status, 'updated');
+  const doc = JSON.parse(fs.readFileSync(path.join(home, 'hooks.json'), 'utf8'));
+  assert.equal(doc.hooks.PreToolUse.length, 1);
+  assert.ok(!doc.hooks.PreToolUse[0].hooks[0].command.includes('/gone/'));
+});
+
+test('ensureCodexHook leaves an unreadable hooks.json alone and skips a missing Codex home', () => {
+  const home = tmpCodexHome();
+  fs.writeFileSync(path.join(home, 'hooks.json'), '{ not json');
+  assert.equal(gate.ensureCodexHook({ codexHome: home }).status, 'skipped');
+  assert.equal(fs.readFileSync(path.join(home, 'hooks.json'), 'utf8'), '{ not json');
+  assert.equal(gate.ensureCodexHook({ codexHome: path.join(home, 'missing') }).status, 'skipped');
+});
+
+test('the agents-only hook does nothing outside a Build Studio agent', () => {
+  // A heavy command with no room would wait; without the env var it must not even sample.
+  const env = { ...process.env };
+  delete env[gate.AGENT_ENV_VAR];
+  const started = Date.now();
+  const r = spawnSync(process.execPath, [path.join(__dirname, 'heavy-gate-hook.js'), gate.AGENTS_ONLY_FLAG], {
+    input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'npx eslint .' } }), encoding: 'utf8', timeout: 20000, env,
+  });
+  assert.equal(r.status, 0);
+  assert.equal(r.stdout, '');
+  assert.ok(Date.now() - started < 5000);
+});
+
+test('workflow.js exports the gate env var in both Codex scripts and installs the hook', () => {
+  const src = fs.readFileSync(path.join(__dirname, 'api', 'workflow.js'), 'utf8');
+  assert.match(src, /agentCli === 'codex' && config\.heavy_gate !== false/);
+  assert.match(src, /heavyGate\.ensureCodexHook\(\)/);
+  assert.match(src, /\$\{codexGateEnvLine\}\$\{goalArmLine\}\$\{cliInvocation\}/);
+  assert.match(src, /\$\{codexGateEnvLine\}codex exec resume/);
+});
+
 test('workflow.js passes the hook settings to both the start and the resume script', () => {
   const src = fs.readFileSync(path.join(__dirname, 'api', 'workflow.js'), 'utf8');
   assert.match(src, /claude --session-id \$\{cliSessionId\}[^\n]*\$\{settingsFlag\}/);

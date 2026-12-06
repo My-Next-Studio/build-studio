@@ -2613,11 +2613,15 @@ ${EFFICIENCY_INSTRUCTIONS}`,
         ? path.join(logsPath, `${windowName}-${wf.id}.events.jsonl`)
         : null;
       // Memory brake on the agent's heavy commands (lib/heavy-gate.js): a
-      // PreToolUse hook passed with --settings, so it reaches this agent and
-      // not the owner's own sessions in the same checkout. Claude only — codex
-      // and opencode have no such hook. `heavy_gate: false` in a project's
-      // config.yaml switches it off.
+      // PreToolUse hook. Claude gets it passed with --settings, so it reaches
+      // this agent and not the owner's own sessions in the same checkout.
+      // Codex reads it from ~/.codex/hooks.json, where it stays inert unless
+      // the start script exports the gate's env var (codexGateEnvLine), and
+      // runs it only once the owner has trusted it under /hooks. OpenCode has
+      // no such hook. `heavy_gate: false` in a project's config.yaml switches
+      // it off.
       let settingsFlag = '';
+      let codexGateEnvLine = '';
       if (agentCli === 'claude' && config.heavy_gate !== false) {
         try {
           const settingsFile = path.join(logsPath, 'agent-heavy-gate.settings.json');
@@ -2626,6 +2630,15 @@ ${EFFICIENCY_INSTRUCTIONS}`,
         } catch (e) {
           console.warn(`[heavy-gate] could not write the agent hook settings, launching without: ${e.message}`);
         }
+      }
+      if (agentCli === 'codex' && config.heavy_gate !== false) {
+        const installed = heavyGate.ensureCodexHook();
+        if (installed.status === 'installed' || installed.status === 'updated') {
+          console.log(`[heavy-gate] ${installed.status} the Codex hook in ${installed.file}. Codex skips it until it is trusted: run codex, open /hooks and trust it once.`);
+        } else if (installed.status === 'skipped') {
+          console.warn(`[heavy-gate] could not install the Codex hook in ${installed.file}: ${installed.reason}`);
+        }
+        codexGateEnvLine = `export ${heavyGate.AGENT_ENV_VAR}=1\n`;
       }
       const cliInvocation = agentCli === 'codex'
         ? `codex exec${dangerFlag}${modelFlag}${effortFlag} "$(cat '${promptFileName}')"`
@@ -2711,7 +2724,7 @@ if ! command -v ${cliBin} >/dev/null 2>&1; then
     if [ -x "$p/${cliBin}" ]; then PATH="$p:$PATH"; break; fi
   done
 fi
-${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}${goalArmLine}${cliInvocation}
+${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}${codexGateEnvLine}${goalArmLine}${cliInvocation}
 `;
       // Pre-trust project-scoped MCP servers so Claude Code's interactive
       // "New MCP server found in this project" prompt can't stall the agent.
@@ -2767,7 +2780,7 @@ if ! command -v codex >/dev/null 2>&1; then
     if [ -x "$p/codex" ]; then PATH="$p:$PATH"; break; fi
   done
 fi
-${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}codex exec resume${dangerFlag}${modelFlag}${effortFlag} "$1" "$(cat '${limitPromptFile}')"
+${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}${codexGateEnvLine}codex exec resume${dangerFlag}${modelFlag}${effortFlag} "$1" "$(cat '${limitPromptFile}')"
 `, { mode: 0o755 });
         agent.limitResumeScript = limitScriptName;
       }

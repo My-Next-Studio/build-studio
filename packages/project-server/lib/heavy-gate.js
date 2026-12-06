@@ -8,8 +8,8 @@
  * the machine ran out of memory. Nothing in Build Studio decided to run that
  * lint: the builder agent did, as a check, and Build Studio never saw it.
  *
- * So the brake sits where the command starts: a Claude Code PreToolUse hook on
- * Bash for agents (heavy-gate-hook.js), and before the suites Build Studio
+ * So the brake sits where the command starts: a PreToolUse hook on Bash for
+ * Claude Code and Codex agents (heavy-gate-hook.js), and before the suites Build Studio
  * runs itself. It is deliberately lenient. It never refuses a command and never
  * waits long: with enough free memory it lets everything through at once, and
  * after MAX_WAIT_MS it lets the command through anyway. Its job is to keep two
@@ -191,7 +191,7 @@ function stableNodeBin() {
   return process.execPath;
 }
 
-function agentHookSettings({ nodeBin = stableNodeBin(), hookScript = path.join(__dirname, 'heavy-gate-hook.js') } = {}) {
+function agentHookSettings({ nodeBin = stableNodeBin(), hookScript = HOOK_SCRIPT } = {}) {
   return {
     hooks: {
       PreToolUse: [{
@@ -208,8 +208,86 @@ function agentHookSettings({ nodeBin = stableNodeBin(), hookScript = path.join(_
   };
 }
 
+// Codex has no per-launch settings file to carry the hook. A hook passed with
+// `-c hooks…` is skipped until trusted, and trusting one asks the owner every
+// launch. So the Codex hook lives in the owner's own $CODEX_HOME/hooks.json,
+// where trusting it once (`/hooks` in codex) holds. It then runs for every
+// Codex session on the machine, the owner's own too, so it acts only where
+// Build Studio's start script exports AGENT_ENV_VAR, and exits at once elsewhere.
+const AGENT_ENV_VAR = 'BUILD_STUDIO_HEAVY_GATE';
+const AGENTS_ONLY_FLAG = '--build-studio-agents-only';
+const HOOK_SCRIPT = path.join(__dirname, 'heavy-gate-hook.js');
+
+function codexHookCommand({ nodeBin = stableNodeBin(), hookScript = HOOK_SCRIPT } = {}) {
+  return `'${nodeBin}' '${hookScript}' ${AGENTS_ONLY_FLAG}`;
+}
+
+function hookScriptOf(command) {
+  const m = /'([^']*heavy-gate-hook\.js)'/.exec(String(command || ''));
+  return m ? m[1] : null;
+}
+
+/**
+ * Adds the hook to $CODEX_HOME/hooks.json, keeping everything else in it.
+ * Codex trusts a hook by the hash of its definition, so an existing entry is
+ * left exactly as it is while its script still exists: rewriting it (another
+ * checkout, another node path) would put it back up for review. Only an entry
+ * whose script is gone is repointed. Never throws; a hooks.json it cannot read
+ * is left alone.
+ *
+ * Returns { status: 'present' | 'installed' | 'updated' | 'skipped', file, reason? }.
+ */
+function ensureCodexHook({
+  codexHome = process.env.CODEX_HOME || path.join(os.homedir(), '.codex'),
+  nodeBin = stableNodeBin(),
+  hookScript = HOOK_SCRIPT,
+} = {}) {
+  const file = path.join(codexHome, 'hooks.json');
+  try {
+    if (!fs.existsSync(codexHome)) return { status: 'skipped', file, reason: 'no Codex home' };
+    let doc = {};
+    if (fs.existsSync(file)) {
+      try { doc = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) {
+        return { status: 'skipped', file, reason: 'hooks.json is not valid JSON, left alone' };
+      }
+    }
+    if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return { status: 'skipped', file, reason: 'hooks.json is not an object' };
+    if (doc.hooks == null) doc.hooks = {};
+    if (typeof doc.hooks !== 'object' || Array.isArray(doc.hooks)) return { status: 'skipped', file, reason: '"hooks" is not an object' };
+    if (doc.hooks.PreToolUse == null) doc.hooks.PreToolUse = [];
+    if (!Array.isArray(doc.hooks.PreToolUse)) return { status: 'skipped', file, reason: '"PreToolUse" is not a list' };
+
+    const command = codexHookCommand({ nodeBin, hookScript });
+    let status = 'installed';
+    let existing = null;
+    for (const entry of doc.hooks.PreToolUse) {
+      for (const h of (entry && Array.isArray(entry.hooks) ? entry.hooks : [])) {
+        if (h && hookScriptOf(h.command)) existing = existing || h;
+      }
+    }
+    if (existing) {
+      if (fs.existsSync(hookScriptOf(existing.command))) return { status: 'present', file };
+      existing.command = command;
+      status = 'updated';
+    } else {
+      doc.hooks.PreToolUse.push({
+        matcher: 'Bash',
+        hooks: [{ type: 'command', command, timeout: Math.ceil(MAX_WAIT_MS / 1000) + 60 }],
+      });
+    }
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(doc, null, 2) + '\n');
+    fs.renameSync(tmp, file);
+    return { status, file };
+  } catch (e) {
+    return { status: 'skipped', file, reason: e.message };
+  }
+}
+
 module.exports = {
   SOFT_FREE_PCT, LOW_FREE_PCT, MAX_HEAVY_WHEN_TIGHT, MAX_WAIT_MS, POLL_MS,
+  AGENT_ENV_VAR, AGENTS_ONLY_FLAG,
   heavyJob, countHeavyProcesses, parseFreePercent, decide,
   sample, waitForRoomSync, waitForRoom, agentHookSettings, logPath,
+  codexHookCommand, ensureCodexHook,
 };

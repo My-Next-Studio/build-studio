@@ -21,9 +21,20 @@ that move underneath you without your having edited anything.
 
 ---
 
-## 2026-12-06 — QA loops stop at the hold, owner notes reach QA, no dev server in the main checkout
+## 2026-12-06 — QA loops stop at the hold, owner notes reach QA, the memory brake reaches Codex agents
 
 ### Added
+
+- **The memory brake covers Codex agents.** Before a Codex agent starts a
+  heavy command (a lint, a test suite, an emulator boot) on a Mac short of
+  memory, it now waits for room, as Claude agents already did. Codex reads its
+  hooks from your own `~/.codex/hooks.json` rather than from a per-agent file,
+  so Build Studio adds one entry there the first time it launches a Codex agent,
+  and leaves the rest of that file as it is. The entry acts only inside Build
+  Studio's agents. In your own Codex sessions it exits at once. Codex runs a
+  hook only after you have trusted it, once (see *Upgrade steps*); until then
+  it skips it, and nothing else changes. `heavy_gate: false` in a project's
+  config still switches the brake off for that project.
 
 - **Notes for the next QA round.** Notes given when you relaunch
   `qa_validation`, or when you continue past the review cap into another QA
@@ -43,8 +54,7 @@ that move underneath you without your having edited anything.
   (`simctl boot`) or a project test runner named `run-*tests.sh`, and counts
   a running emulator as a heavy job. An emulator, a simulator and other
   projects' stacks together ran a 16 GB Mac out of memory and it restarted.
-  The brake still only delays, for at most 3 minutes, and still applies only
-  to Claude agents.
+  The brake still only delays, for at most 3 minutes.
 - **A message sent to an agent is confirmed.** `POST
   /api/terminal/workflow/:role/message` pasted the text and pressed Enter at
   once; the Enter could land while the CLI was still taking the paste in, and
@@ -75,16 +85,24 @@ that move underneath you without your having edited anything.
 
 ### Known issues
 
-- **The memory brake does not cover Codex agents.** It is a Claude Code hook.
-  Codex supports hooks too, but runs a project's hooks only after you have
-  reviewed and trusted each one, or with a flag that skips that review, so it
-  is not installed for them yet. A Codex builder can still boot an emulator
-  into a full machine.
+- **The memory brake does not cover OpenCode agents.** OpenCode has no hook
+  to carry it.
+- **An untrusted Codex hook is skipped without a word in the run.** `codex
+  exec` gives no warning, so a Codex agent runs unbraked until the hook is
+  trusted. Build Studio logs the install, not the trust.
+- **Moving Build Studio puts the hook up for review again.** Codex trusts a
+  hook by its exact text, which names the script's path. Build Studio leaves a
+  working entry alone, but if the app moves and the old script is gone, it
+  repoints the entry, and Codex asks for trust once more.
 
 ### Upgrade steps
 
 **In Build Studio** — `node packages/desktop/inject-resources.js --sync-only`,
-then restart the app.
+then restart the app. Then trust the Codex hook once: the first Codex agent
+launch writes it to `~/.codex/hooks.json` (or run
+`node -e "require('<project-server>/lib/heavy-gate').ensureCodexHook()"`
+to write it now), then start `codex`, open `/hooks` and trust the
+`heavy-gate-hook.js` entry. Skip this if you never run Codex agents.
 
 **In each managed project** — nothing to do.
 
