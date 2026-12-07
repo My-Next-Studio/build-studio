@@ -108,3 +108,13 @@ test('qaReportRecord falls back to the start commit when git cannot be read', ()
     assert.deepEqual(qaReportRecord({ cwd: dir, round: 2, startHead: 'abc123', feedback: 'x' }), { round: 2, head: 'abc123', feedback: 'x' });
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// phoclub PHO-157 (2026-12-06): the server held QA rounds 4 and 5, and the
+// hub's own auto-advance copy sent each one back to the devs anyway, to the
+// review cap. That copy must stop where the server's tick holds.
+test("the hub's auto-advance holds where the server's tick held the step", () => {
+  const hub = fs.readFileSync(path.join(__dirname, '..', '..', 'hub', 'components', 'workflow-view.tsx'), 'utf8');
+  const hold = hub.indexOf('if (step.autoAdvanceError) return');
+  assert.ok(hold > 0, 'workflow-view.tsx returns when the server holds the step');
+  assert.ok(hold < hub.indexOf("action = 'send_to_devs'"), 'before it can send a round back to the devs');
+});

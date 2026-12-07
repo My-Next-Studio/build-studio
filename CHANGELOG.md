@@ -21,6 +21,29 @@ that move underneath you without your having edited anything.
 
 ---
 
+## 2026-12-07 — A run the server holds stays held while the hub is open
+
+### Fixed
+
+- **Auto-advance no longer runs past a hold while the project's tab is
+  open.** When auto-advance holds a step for you (a QA round still blocking
+  after a fix round that changed nothing, an owned QA round that touched
+  product code), the hub's own copy of auto-advance ignored the hold and sent
+  the round back to the devs anyway. A run looped QA → fix with no code
+  changing until the review cap, even though each held round said *Held for
+  you*. The hub now stops wherever the server holds. Relaunching the step or
+  turning auto-advance off and on again still clears the hold.
+
+### Upgrade steps
+
+**In Build Studio** — `cd packages/hub && npx next build`, then
+`node packages/desktop/inject-resources.js` (the full inject, not
+`--sync-only`), then restart the app.
+
+**In each managed project** — nothing to do.
+
+---
+
 ## 2026-12-06 — QA loops stop at the hold, owner notes reach QA, the memory brake reaches Codex agents
 
 ### Added

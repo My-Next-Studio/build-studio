@@ -627,6 +627,14 @@ export function WorkflowView({ allowedTypes, onSwitchFunction, autoAdvance: auto
     // Don't auto-advance blocked steps (e.g. validation failure in planning)
     if (step.status === 'blocked') return
 
+    // The server's tick held this step for the owner and said why in
+    // step.autoAdvanceError: a QA round after a fix round that changed nothing,
+    // an owned QA round that touched product code, a dead step. This copy did
+    // not look, so it sent every held round back to the devs anyway: phoclub
+    // PHO-157 (2026-12-06) went round QA to the review cap while the server held
+    // rounds 4 and 5. A relaunch or re-enabling auto-advance clears the hold.
+    if (step.autoAdvanceError) return
+
     // A step where EVERY agent errored without producing feedback has nothing to
     // advance on. `allDone` above counts 'error' as done — deliberately, so a
     // partly-failed step can still advance on the agents that did report — but a
