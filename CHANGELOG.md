@@ -21,7 +21,7 @@ that move underneath you without your having edited anything.
 
 ---
 
-## 2026-12-07 — A flagged merge can be approved by an automatic review; a held run stays held
+## 2026-12-07 — A flagged merge can be approved by an automatic review; a held run stays held; a Codex agent that does nothing is started again
 
 ### Added
 
@@ -44,6 +44,21 @@ that move underneath you without your having edited anything.
   run (`gateAutoReviews`; approvals also in `gateAcks`, marked `auto`). A
   digest is reviewed once: retrying a held merge does not ask again until the
   change does. Off unless a project turns it on.
+
+### Changed
+
+- **A Codex agent that ends its turn without doing anything is started again,
+  once, by itself.** `gpt-6.2-sol` sometimes answers an execution prompt in a
+  second, with no reasoning and no command ("I did not implement …"), and
+  exits. That used to leave the run on *An agent ended without reporting*
+  until you relaunched the task, which then ran normally. Now, once the agent
+  has exited without a report and its Codex session shows a finished turn with
+  no tool call at all, Build Studio runs the agent's own start script again in
+  the same terminal (log line `[codex-empty-turn]`). Such an agent changed
+  nothing, so this is the same as relaunching the task. If the restarted agent
+  does the same, the run stops for you as before, and the notice says it was
+  already restarted once. An agent that ran any command and then exited is not
+  restarted.
 
 ### Fixed
 
@@ -76,7 +91,18 @@ merge_gate:
       - .githooks/
 ```
 
+### Known issues
+
+- **The empty first session's tokens are not in the run's usage.** Usage is
+  read from the agent's latest Codex session, so after an automatic restart the
+  few tokens of the empty one (about 30 000 input, 30 output) are not counted.
+
 ### Notes for forks
+
+- **Keep the automatic restart narrow.** It is safe only because an empty turn
+  ran no command and so changed nothing. Do not widen it to agents that ran
+  commands before exiting: restarting those discards their context and can
+  repeat side effects.
 
 - **The auto-review must fail closed.** Anything other than a parsed
   `{"decision": "approve", "reason": …}` is a hold, and the reviewer stays
@@ -206,7 +232,8 @@ to write it now), then start `codex`, open `/hooks` and trust the
   with no reasoning and no command, on a long execution prompt run without a
   sandbox (as Build Studio runs workflow agents). Seen twice in a row on one
   run; every run at `high` this week worked. If you hit it, set the group's
-  effort to `high` on the Model page.
+  effort to `high` on the Model page. (It was later seen at `high` too, less
+  often; since 2026-12-07 such an agent is started again once by itself.)
 
 ### Upgrade steps
 

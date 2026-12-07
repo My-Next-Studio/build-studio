@@ -182,6 +182,34 @@ function parseRollout(filePath) {
 }
 
 /**
+ * Did this session end its turn without doing anything?
+ *
+ * True only for a rollout whose turn completed with no tool call of any kind:
+ * the model answered in prose and `codex exec` exited. `gpt-6.2-sol` does this
+ * now and then on a long execution prompt, in about a second with no
+ * reasoning ("I did not implement PHO-156 …"). An aborted turn, a session
+ * still running, or an unreadable file is false: those are other failures.
+ */
+function endedWithoutWorking(rolloutPath) {
+  if (!rolloutPath) return false;
+  let raw;
+  try { raw = fs.readFileSync(rolloutPath, 'utf8'); } catch (_) { return false; }
+  let completed = false;
+  for (const line of raw.split('\n')) {
+    const t = line.trim();
+    if (!t) continue;
+    let e;
+    try { e = JSON.parse(t); } catch (_) { continue; }
+    const payload = e.payload || {};
+    const type = String(payload.type || '');
+    if (e.type === 'response_item' && type.endsWith('_call')) return false;
+    if (e.type === 'event_msg' && type === 'turn_aborted') return false;
+    if (e.type === 'event_msg' && type === 'task_complete') completed = true;
+  }
+  return completed;
+}
+
+/**
  * Resolve an agent's usage from its pane log.
  *
  * Returns null — never a guess — when the id is unreadable or the rollout is
@@ -205,6 +233,7 @@ module.exports = {
   rolloutPredates,
   findRolloutFile,
   rolloutLastWrittenMs,
+  endedWithoutWorking,
   parseRollout,
   captureFromLog,
   codexSessionRoots,

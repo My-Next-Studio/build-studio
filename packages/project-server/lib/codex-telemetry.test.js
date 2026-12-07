@@ -197,6 +197,6 @@ test('the last turn_context wins if the model changed mid-session', () => {
 
 test('the watchdog looks a rollout up again when the recorded one predates the agent', () => {
   const SRC = fs.readFileSync(path.join(__dirname, 'server.js'), 'utf8');
-  assert.match(SRC, /!agent\.codexRolloutPath \|\| codexTelemetry\.rolloutPredates\(agent\.codexRolloutPath, agent\.startedAt\)/);
-  assert.match(SRC, /found && !codexTelemetry\.rolloutPredates\(found, agent\.startedAt\) \? found : null/);
+  assert.match(SRC, /!agent\.codexRolloutPath \|\| codexTelemetry\.rolloutPredates\(agent\.codexRolloutPath, since\)/);
+  assert.match(SRC, /found && !codexTelemetry\.rolloutPredates\(found, since\) \? found : null/);
 });

@@ -532,6 +532,7 @@ function startServer(projectRoot, opts = {}) {
   const agentRecovery = require('./agent-recovery');
   const agentStalled = require('./agent-stalled');
   const codexTelemetry = require('./codex-telemetry');
+  const codexEmptyTurn = require('./codex-empty-turn');
   const qaSuiteRun = require('./qa-suite-run');
   const transcriptRecovery = require('./transcript-recovery');
   // Shadow-mode second opinions on the verdicts below (lib/decision-points.js).
@@ -948,11 +949,13 @@ function startServer(projectRoot, opts = {}) {
               let modelLastActivityMs = null;
               if (agent.cli === 'codex') {
                 // A path recorded from an earlier session in the same pane log
-                // (a re-run appends to it) is looked up again.
-                if (!agent.codexRolloutPath || codexTelemetry.rolloutPredates(agent.codexRolloutPath, agent.startedAt)) {
+                // (a re-run or an automatic restart appends to it) is looked up
+                // again.
+                const since = codexEmptyTurn.sessionSince(agent);
+                if (!agent.codexRolloutPath || codexTelemetry.rolloutPredates(agent.codexRolloutPath, since)) {
                   const sid = agent.cliSessionId || codexTelemetry.sessionIdFromLog(logFile);
                   const found = sid ? codexTelemetry.findRolloutFile(sid) : null;
-                  const usable = found && !codexTelemetry.rolloutPredates(found, agent.startedAt) ? found : null;
+                  const usable = found && !codexTelemetry.rolloutPredates(found, since) ? found : null;
                   if (usable !== (agent.codexRolloutPath || null)) {
                     if (usable) agent.codexRolloutPath = usable;
                     else delete agent.codexRolloutPath;
@@ -980,6 +983,29 @@ function startServer(projectRoot, opts = {}) {
                   hasLiveChild: tmuxOps.hasLiveDescendant(tmuxOps.panePid(target)),
                 }),
               });
+              // A Codex agent that exited after a turn with no command at all
+              // is started again once (codex-empty-turn.js); it changed nothing.
+              const emptyTurn = stalled && codexEmptyTurn.decide({
+                agent,
+                stalledReason: stalled.reason,
+                endedWithoutWorking: stalled.reason === 'exited_not_reported'
+                  && codexTelemetry.endedWithoutWorking(agent.codexRolloutPath),
+              });
+              if (emptyTurn === 'retry') {
+                tmuxOps.clearHistory(target);
+                tmuxOps.sendKeys(target, codexEmptyTurn.relaunchCommand(agent), config.projectRoot);
+                agent.emptyTurnRetries = (agent.emptyTurnRetries || 0) + 1;
+                agent.codexSessionSince = new Date(now).toISOString();
+                delete agent.codexRolloutPath;
+                delete agent.stalled;
+                delete agent.stalledReason;
+                changed = true;
+                console.log(`[codex-empty-turn] ${agent.role} in ${activeWf.currentStep} ended its turn without running a command — started again (${agent.emptyTurnRetries}/${codexEmptyTurn.MAX_EMPTY_TURN_RETRIES})`);
+                continue;
+              }
+              if (emptyTurn === 'exhausted') {
+                stalled.detail = `${stalled.detail} ${codexEmptyTurn.EXHAUSTED_NOTE}`;
+              }
               if (stalled) {
                 if (agent.stalledReason !== stalled.reason
                     || (agent.stalled && agent.stalled.question) !== stalled.question) {
