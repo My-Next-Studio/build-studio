@@ -2255,8 +2255,24 @@ function StepDetail({
         // acknowledgement (project-server lib/gate-ack.js). Approving here
         // writes exactly that digest and retries the merge.
         const ack = (step as { ackRequest?: { digest: string; items: { path: string; detail: string }[] } }).ackRequest
+        // The automatic review of the flagged items (project-server
+        // lib/gate-auto-review.js): running, or held with the reason why.
+        const autoReview = (step as { autoReview?: { status: string; reason?: string; model?: string | null } }).autoReview
         return (
-          <ActionArea label={ack ? 'Merge waits for your approval:' : 'Merge failed:'}>
+          <ActionArea label={ack ? (autoReview?.status === 'running' ? 'Merge flagged, under automatic review:' : 'Merge waits for your approval:') : 'Merge failed:'}>
+            {ack && autoReview?.status === 'running' && (
+              <div style={{ marginBottom: 10, fontSize: 12, fontFamily: 'var(--mono)', color: 'var(--muted)' }}>
+                An automatic review is checking the flagged changes against the story. It approves and retries the merge, or leaves it here with its reason. You can still decide yourself below.
+              </div>
+            )}
+            {ack && autoReview && autoReview.status !== 'running' && autoReview.reason && (
+              <div style={{ marginBottom: 10, padding: '8px 10px', border: '1px solid var(--orange)', borderRadius: 4, fontSize: 12, fontFamily: 'var(--mono)', color: 'var(--text)', lineHeight: 1.5 }}>
+                <div style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.1em', color: 'var(--text-dim)', marginBottom: 4 }}>
+                  Not approved automatically
+                </div>
+                {autoReview.reason}
+              </div>
+            )}
             {ack && (
               <div style={{ marginBottom: 10, fontSize: 12, fontFamily: 'var(--mono)', color: 'var(--text)', lineHeight: 1.5 }}>
                 <div style={{ marginBottom: 6 }}>

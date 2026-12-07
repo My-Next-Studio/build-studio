@@ -1,0 +1,227 @@
+'use strict';
+
+// An automatic review of a merge the project's gate refused as weakening it
+// (gate-ack.js), so a queue of runs does not stop for the owner on every flag.
+//
+// The gate flags deleted or skipped tests, lowered plans and edits to its own
+// files, and waits for the owner's acknowledgement of exactly that change. In
+// practice most flags are routine (phoclub counts all of scripts/lib/ as gate
+// files, so ordinary product code there is flagged), the owner approved nearly
+// every one without reading it, and a run stopped overnight on each. Here an
+// independent reviewer, read-only and not one of the run's builders, weighs the
+// flagged items against the story and the run's reviews, and either approves
+// or holds with a short reason. A hold is the old behaviour: the merge waits
+// for the owner, who now sees why.
+//
+// Fails closed: an error, a timeout or an answer that is not a clear approval
+// is a hold. Never asked about the files that make the gate itself (`never` in
+// the config): a run that edits those always waits for the owner, so a change
+// cannot weaken the gate and have an agent bless it.
+//
+// Config (a project's .build-studio/config.yaml):
+//
+//   merge_gate:
+//     auto_review:
+//       enabled: true
+//       never:                       # exact paths, or folders ending in "/"
+//         - scripts/ci-check.mjs
+//         - .githooks/
+//       model: opus                  # optional; default opus
+//       timeout_minutes: 10          # optional
+
+const fs = require('fs');
+const path = require('path');
+const { spawn: defaultSpawn, execFileSync } = require('child_process');
+const { MODEL_IDS } = require('@build-studio/shared/cli');
+
+const DEFAULT_MODEL = 'opus';
+const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
+const MAX_STORY_CHARS = 16000;
+const MAX_DIFF_CHARS = 40000;
+const MAX_REPORT_CHARS = 4000;
+const MAX_REASON_CHARS = 600;
+// Read-only: it may look around the repository, never change it.
+const ALLOWED_TOOLS = 'Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*)';
+const DISALLOWED_TOOLS = 'Edit,Write,NotebookEdit,WebFetch,WebSearch';
+
+/** The project's auto-review settings, or null when it is off. */
+function resolveConfig(config) {
+  const c = config && config.merge_gate && config.merge_gate.auto_review;
+  if (!c || c.enabled !== true) return null;
+  const minutes = Number(c.timeout_minutes);
+  return {
+    never: Array.isArray(c.never) ? c.never.map(String).filter(Boolean) : [],
+    model: c.model ? String(c.model) : DEFAULT_MODEL,
+    timeoutMs: minutes > 0 ? minutes * 60 * 1000 : DEFAULT_TIMEOUT_MS,
+  };
+}
+
+function matchesNever(file, never) {
+  return never.some((entry) => (entry.endsWith('/') ? file.startsWith(entry) : file === entry));
+}
+
+/** The flagged items the reviewer may never approve. */
+function protectedItems(items, never) {
+  return (items || []).filter((it) => matchesNever(it.path, never || []));
+}
+
+function clip(text, max) {
+  const s = String(text || '');
+  return s.length > max ? `${s.slice(0, max)}\n[… truncated]` : s;
+}
+
+/** The diff of just the flagged files, run branch against the default branch. */
+function flaggedDiff({ projectRoot, base, branch, paths }) {
+  if (!paths.length) return '';
+  try {
+    return clip(execFileSync('git', ['diff', `${base}...${branch}`, '--', ...paths], {
+      cwd: projectRoot, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'],
+    }), MAX_DIFF_CHARS);
+  } catch (e) {
+    return `(the diff could not be read: ${e.message})`;
+  }
+}
+
+/** The story the run implements, from its PRD. */
+function readStory(projectRoot, prdPath) {
+  if (!prdPath) return '(no PRD on this run)';
+  try {
+    return clip(fs.readFileSync(path.resolve(projectRoot, prdPath), 'utf8'), MAX_STORY_CHARS);
+  } catch (_) {
+    return `(the PRD ${prdPath} could not be read)`;
+  }
+}
+
+/** The last report of each review step, newest last. */
+function latestReports(feedback) {
+  const byStep = new Map();
+  for (const f of Array.isArray(feedback) ? feedback : []) {
+    if (!f || !f.feedback || !f.step) continue;
+    if (!['code_review', 'final_review', 'qa_validation', 'ac_verification', 'security_audit'].includes(f.step)) continue;
+    byStep.set(`${f.step}:${f.role}`, f);
+  }
+  return [...byStep.values()].map((f) => `### ${f.step} (${f.role}, round ${f.round || 1})\n\n${clip(f.feedback, MAX_REPORT_CHARS)}`).join('\n\n');
+}
+
+function buildPrompt({ ticket, items, story, diff, reports }) {
+  return `You decide whether a flagged merge can go ahead without the project owner. Read, decide, answer. Change nothing.
+
+The project's merge gate refused to merge run ${ticket || '(unnamed)'} because the change may weaken the project's checks. The gate flags every deleted or renamed test file, every new skip marker, every lowered test plan and every edit to a file it counts as its own. Most flags are routine: a test replaced by a better one, product code that happens to live in a folder the gate counts as its own. Some are not: a test removed because it failed, a check loosened so the change passes.
+
+Approve when every flagged item is plainly intended by the story below and does not reduce what is checked: a deleted test whose cases moved elsewhere or whose feature the story removes, a skip the story justifies, an edit that is ordinary product code rather than a change to how the gate decides. Hold when any item removes or loosens a check without a reason in the story, hides a failure, touches how tests are selected or counted, or when you cannot tell. Holding costs the owner one click; a wrong approval ships a weakened check. When in doubt, hold.
+
+You may read the repository (git diff, git log, git show, reading files) to check what an item does. Do not edit anything.
+
+## Flagged items
+
+${items.map((it) => `- ${it.path} — ${it.detail}`).join('\n')}
+
+## The story this run implements
+
+${story}
+
+## The diff of the flagged files
+
+\`\`\`diff
+${diff || '(empty: the flagged files have no diff against the default branch, e.g. a deleted file)'}
+\`\`\`
+
+## The run's latest review reports
+
+${reports || '(none)'}
+
+## Your answer
+
+End with exactly one line of JSON and nothing after it:
+
+{"decision": "approve" | "hold", "reason": "<one to three sentences for the owner: what the flagged items are and why they are safe, or what the owner must look at>"}`;
+}
+
+/** The reviewer's verdict from its output. Anything unclear is a hold. */
+function parseVerdict(output) {
+  const lines = String(output || '').trim().split('\n').reverse();
+  for (const line of lines) {
+    const m = line.match(/\{.*"decision".*\}/);
+    if (!m) continue;
+    try {
+      const v = JSON.parse(m[0]);
+      const reason = String(v.reason || '').trim();
+      if ((v.decision === 'approve' || v.decision === 'hold') && reason) {
+        return { decision: v.decision, reason: clip(reason, MAX_REASON_CHARS) };
+      }
+    } catch (_) { /* keep looking */ }
+    break;
+  }
+  return { decision: 'hold', reason: 'The automatic review gave no clear verdict, so the merge waits for you.' };
+}
+
+/** Runs the reviewer once and resolves with its output. */
+function runReviewer({ projectRoot, prompt, model, timeoutMs, unsetApiKey, spawnFn = defaultSpawn }) {
+  return new Promise((resolve, reject) => {
+    // `default`, not the user's own mode: in auto mode a classifier may let
+    // other commands through, and only ALLOWED_TOOLS should run.
+    const args = ['-p', '--output-format', 'text', '--model', MODEL_IDS[model] || model,
+      '--permission-mode', 'default', '--allowedTools', ALLOWED_TOOLS, '--disallowedTools', DISALLOWED_TOOLS];
+    const env = { ...process.env };
+    if (unsetApiKey) delete env.ANTHROPIC_API_KEY;
+    const home = process.env.HOME || '';
+    env.PATH = ['/opt/homebrew/bin', '/usr/local/bin', home && `${home}/.npm-global/bin`, home && `${home}/.local/bin`, '/usr/bin', '/bin', process.env.PATH || '']
+      .filter(Boolean).join(':');
+    let proc;
+    try {
+      proc = spawnFn('claude', args, { cwd: projectRoot, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    } catch (e) { reject(e); return; }
+    let out = '';
+    let err = '';
+    const timer = setTimeout(() => {
+      try { proc.kill('SIGTERM'); } catch (_) {}
+      reject(new Error(`no answer within ${Math.round(timeoutMs / 60000)} minutes`));
+    }, timeoutMs);
+    proc.stdout.on('data', (c) => { out += c; });
+    proc.stderr.on('data', (c) => { err += c; });
+    proc.on('error', (e) => { clearTimeout(timer); reject(e); });
+    proc.on('close', (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve(out);
+      else reject(new Error(`the reviewer exited with code ${code}${err ? `: ${err.trim().slice(0, 300)}` : ''}`));
+    });
+    proc.stdin.end(prompt);
+  });
+}
+
+/**
+ * Review one refused merge. Never throws: every failure is a hold.
+ * Resolves with { decision: 'approve' | 'hold', reason, model, protected? }.
+ */
+async function review({ projectRoot, settings, request, wf, base, unsetApiKey = false, spawnFn }) {
+  const guarded = protectedItems(request.items, settings.never);
+  if (guarded.length) {
+    return {
+      decision: 'hold',
+      reason: `Changes the merge gate itself (${guarded.map((it) => it.path).join(', ')}), which only you can approve.`,
+      model: null,
+      protected: guarded.map((it) => it.path),
+    };
+  }
+  if (!request.items.length) {
+    return { decision: 'hold', reason: 'The gate flagged the merge but listed no items to review.', model: null };
+  }
+  const prompt = buildPrompt({
+    ticket: wf.input,
+    items: request.items,
+    story: readStory(projectRoot, wf.prdPath),
+    diff: flaggedDiff({ projectRoot, base, branch: wf.branch, paths: request.items.map((it) => it.path) }),
+    reports: latestReports(wf.feedback),
+  });
+  try {
+    const output = await runReviewer({ projectRoot, prompt, model: settings.model, timeoutMs: settings.timeoutMs, unsetApiKey, spawnFn });
+    return { ...parseVerdict(output), model: settings.model };
+  } catch (e) {
+    return { decision: 'hold', reason: `The automatic review did not finish (${e.message}), so the merge waits for you.`, model: settings.model };
+  }
+}
+
+module.exports = {
+  resolveConfig, protectedItems, buildPrompt, parseVerdict, latestReports, runReviewer, review,
+  ALLOWED_TOOLS, DISALLOWED_TOOLS,
+};

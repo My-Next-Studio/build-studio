@@ -21,7 +21,25 @@ that move underneath you without your having edited anything.
 
 ---
 
-## 2026-12-07 — A run the server holds stays held while the hub is open
+## 2026-12-07 — A flagged merge can be approved by an automatic review; a held run stays held
+
+### Added
+
+- **An automatic review of a merge the project's gate refuses.** A gate that
+  refuses a merge as weakening it (deleted or skipped tests, a lowered plan, an
+  edit to its own files) used to stop the run for your approval every time,
+  including overnight, and nearly always for a routine change. With
+  `merge_gate.auto_review` on, an independent reviewer that can only read
+  (`claude -p`, read and git-read tools, permission mode `default`) weighs the
+  flagged items against the story and the run's latest review reports. It
+  either approves, in which case Build Studio writes the acknowledgement the
+  gate asked for and retries the merge, or holds. A held merge waits for you as
+  before, with the reviewer's reason at the top of the merge panel. An error, a
+  timeout or an unclear answer is a hold. Files listed under `never` (the gate's
+  own) are never reviewed and always wait for you. Every verdict is kept on the
+  run (`gateAutoReviews`; approvals also in `gateAcks`, marked `auto`). A
+  digest is reviewed once: retrying a held merge does not ask again until the
+  change does. Off unless a project turns it on.
 
 ### Fixed
 
@@ -40,7 +58,26 @@ that move underneath you without your having edited anything.
 `node packages/desktop/inject-resources.js` (the full inject, not
 `--sync-only`), then restart the app.
 
-**In each managed project** — nothing to do.
+**In each managed project** — nothing to do, unless you want the automatic
+merge review. It is off by default. To turn it on, add this to the project's
+`.build-studio/config.yaml`, listing the files that implement its gate under
+`never`:
+
+```yaml
+merge_gate:
+  auto_review:
+    enabled: true
+    never:              # exact paths, or folders ending in "/"
+      - scripts/ci-check.mjs
+      - .githooks/
+```
+
+### Notes for forks
+
+- **The auto-review must fail closed.** Anything other than a parsed
+  `{"decision": "approve", "reason": …}` is a hold, and the reviewer stays
+  read-only. A verdict is applied only while the merge step still waits on the
+  same digest; if the owner acted first, it is dropped.
 
 ---
 

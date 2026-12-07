@@ -44,6 +44,7 @@ const { suggestBuilderRole, parseBuilderRoleHint } = require('../builder-role-hi
 const { gitMergeNoFf, gitMergeSyncOrAbort, createMergeLock } = require('../git-merge');
 const mergeGateFix = require('../merge-gate-fix');
 const gateAck = require('../gate-ack');
+const gateAutoReview = require('../gate-auto-review');
 const claudeUsage = require('../claude-usage');
 const runCostLib = require('../run-cost');
 const owned = require('../owned-execution');
@@ -7905,6 +7906,69 @@ Fix only the issues raised. Commit your changes.`,
     }
   }
 
+  /**
+   * The automatic review of a merge the gate refused (gate-auto-review.js).
+   * Runs after the refusal has been answered. On approval it writes the
+   * acknowledgement the gate asked for, as the owner's button does, and retries
+   * the merge; on a hold the merge keeps waiting, with the reviewer's reason on
+   * the step. Its verdict is dropped if the owner acted on the merge meanwhile.
+   */
+  const gateReviewsRunning = new Set();
+  async function runGateAutoReview(wfId, request, base, settings) {
+    if (gateReviewsRunning.has(request.digest)) return;
+    gateReviewsRunning.add(request.digest);
+    let verdict;
+    try {
+      const current = state.loadWorkflow();
+      if (!current || current.id !== wfId) return;
+      console.log(`[merge-gate] ${current.input}: reviewing ${request.items.length} flagged item(s) (digest ${request.digest.slice(0, 12)}…)`);
+      verdict = await gateAutoReview.review({
+        projectRoot, settings, request, wf: current, base,
+        unsetApiKey: !!(config.agent_defaults && config.agent_defaults.unset_api_key === true),
+      });
+    } finally {
+      gateReviewsRunning.delete(request.digest);
+    }
+    if (!verdict) return;
+
+    const wf = state.loadWorkflow();
+    const step = wf && wf.steps && wf.steps.merge_to_main;
+    if (!wf || wf.id !== wfId || wf.currentStep !== 'merge_to_main' || !step || step.status !== 'error'
+        || !step.ackRequest || step.ackRequest.digest !== request.digest) {
+      console.log(`[merge-gate] verdict for digest ${request.digest.slice(0, 12)}… dropped: the merge moved on before it came (${verdict.decision})`);
+      return;
+    }
+    const record = {
+      digest: request.digest, items: request.items, decision: verdict.decision, reason: verdict.reason,
+      model: verdict.model, ...(verdict.protected ? { protected: verdict.protected } : {}), at: new Date().toISOString(),
+    };
+    wf.gateAutoReviews = [...(wf.gateAutoReviews || []), record];
+
+    if (verdict.decision === 'approve') {
+      const approvedBy = `automatic review (${verdict.model}): ${verdict.reason}`;
+      try {
+        gateAck.writeAck({ projectRoot, request: step.ackRequest, digest: request.digest, approvedBy });
+      } catch (e) {
+        record.decision = 'hold';
+        record.reason = `The review approved, but the acknowledgement could not be written (${e.message}).`;
+        step.autoReview = { status: 'held', ...record };
+        state.saveWorkflow(wf);
+        return;
+      }
+      wf.gateAcks = wf.gateAcks || [];
+      wf.gateAcks.push({ digest: request.digest, items: request.items, approvedBy, auto: true, at: record.at });
+      step.autoReview = { status: 'approved', ...record };
+      state.saveWorkflow(wf);
+      console.log(`[merge-gate] ${wf.input}: approved automatically, retrying the merge — ${verdict.reason}`);
+      const quietRes = { json: () => {}, status: () => ({ json: () => {} }), headersSent: false };
+      await mergeToMain(wf, quietRes);
+      return;
+    }
+    step.autoReview = { status: 'held', ...record };
+    state.saveWorkflow(wf);
+    console.warn(`[merge-gate] ${wf.input}: held for the owner — ${verdict.reason}`);
+  }
+
   // Persisted before the awaited merge: the hub shows the step as running, and
   // both auto-advance loops act only on a `pending` step, so neither fires a
   // second merge while this one runs.
@@ -8093,6 +8157,21 @@ Fix only the issues raised. Commit your changes.`,
           error: `${failed} Resolve manually (you are on ${def}; the run branch ${wf.branch} is intact). No automatic fix round: ${decision.reason}.`,
           ...(ackRequest ? { ackRequest } : {}),
         };
+        // An automatic review may acknowledge it for the owner (gate-auto-review.js).
+        // A digest it already reviewed keeps that verdict: retrying a held merge
+        // does not ask again until the change, and so the digest, changes.
+        const autoSettings = ackRequest && gateAutoReview.resolveConfig(config);
+        if (autoSettings) {
+          const prior = (wf.gateAutoReviews || []).find((r) => r.digest === ackRequest.digest);
+          if (prior) {
+            wf.steps.merge_to_main.autoReview = { status: prior.decision === 'approve' ? 'approved' : 'held', ...prior };
+          } else {
+            wf.steps.merge_to_main.autoReview = { status: 'running', digest: ackRequest.digest, startedAt: new Date().toISOString() };
+            setImmediate(() => {
+              runGateAutoReview(wf.id, ackRequest, def, autoSettings).catch((e) => console.error('[merge-gate] auto-review failed:', e));
+            });
+          }
+        }
         state.saveWorkflow(wf);
         return res.status(500).json({ workflow: wf, error: `merge_to_main failed: ${mergeErr.message}` });
       }
