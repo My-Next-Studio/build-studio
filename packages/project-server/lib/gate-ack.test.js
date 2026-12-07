@@ -76,3 +76,8 @@ test('write: a file outside the git directory is never written', () => {
     }
   } finally { repo.clean(); }
 });
+
+test('parseAckRequest keeps the count the gate states, so a short list can be told', () => {
+  const r = parseAckRequest(refusal('/repo/.git/phoclub-gate/acknowledgement'));
+  assert.equal(r.expectedCount, r.items.length);
+});

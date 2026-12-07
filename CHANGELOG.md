@@ -29,14 +29,17 @@ that move underneath you without your having edited anything.
   refuses a merge as weakening it (deleted or skipped tests, a lowered plan, an
   edit to its own files) used to stop the run for your approval every time,
   including overnight, and nearly always for a routine change. With
-  `merge_gate.auto_review` on, an independent reviewer that can only read
-  (`claude -p`, read and git-read tools, permission mode `default`) weighs the
-  flagged items against the story and the run's latest review reports. It
+  `merge_gate.auto_review` on, an independent reviewer that can only read files
+  (`claude -p` with Read, Grep and Glob, permission mode `default`, no commands)
+  weighs the flagged items, the run's diff and commits, the story and the run's
+  latest review reports, all fenced as data rather than instructions. It
   either approves, in which case Build Studio writes the acknowledgement the
   gate asked for and retries the merge, or holds. A held merge waits for you as
   before, with the reviewer's reason at the top of the merge panel. An error, a
-  timeout or an unclear answer is a hold. Files listed under `never` (the gate's
-  own) are never reviewed and always wait for you. Every verdict is kept on the
+  timeout or an unclear answer is a hold, and so is a flagged list shorter than
+  the count the gate states. Files listed under `never` (the gate's own,
+  matched on normalized paths and on both sides of a rename) are never reviewed
+  and always wait for you. Every verdict is kept on the
   run (`gateAutoReviews`; approvals also in `gateAcks`, marked `auto`). A
   digest is reviewed once: retrying a held merge does not ask again until the
   change does. Off unless a project turns it on.
@@ -67,7 +70,7 @@ merge review. It is off by default. To turn it on, add this to the project's
 merge_gate:
   auto_review:
     enabled: true
-    never:              # exact paths, or folders ending in "/"
+    never:              # a file, or a folder and everything under it
       - scripts/ci-check.mjs
       - .githooks/
 ```

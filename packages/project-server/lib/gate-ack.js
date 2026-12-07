@@ -47,7 +47,10 @@ function parseAckRequest(message) {
     if (!m) break;
     items.push({ path: m[1], detail: m[2].trim() });
   }
-  return { digest: write[1], file: write[2], items };
+  // The count the gate states on its BLOCKED line, when it states one, so a
+  // reader can tell a list it parsed short (gate-auto-review.js holds on it).
+  const count = lines[start].match(/\((\d+) flagged item/);
+  return { digest: write[1], file: write[2], items, ...(count ? { expectedCount: Number(count[1]) } : {}) };
 }
 
 /** The repository's common git directory (shared by worktrees), resolved. */
