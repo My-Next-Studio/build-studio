@@ -37,7 +37,8 @@ that move underneath you without your having edited anything.
   gate asked for and retries the merge, or holds. A held merge waits for you as
   before, with the reviewer's reason at the top of the merge panel. An error, a
   timeout or an unclear answer is a hold, and so is a flagged list shorter than
-  the count the gate states. Files listed under `never` (the gate's own,
+  the count the gate states, or a flagged file name with characters a real
+  path does not need (quotes, braces, backticks, angle brackets). Files listed under `never` (the gate's own,
   matched on normalized paths and on both sides of a rename) are never reviewed
   and always wait for you. Every verdict is kept on the
   run (`gateAutoReviews`; approvals also in `gateAcks`, marked `auto`). A

@@ -255,8 +255,10 @@ test('merge_to_main: acknowledge_gate writes the refusal\'s digest and retries t
     let wf = srv.state.loadWorkflow();
     assert.equal(wf.currentStep, 'merge_to_main', 'a BLOCKED refusal must not start a fix round');
     assert.deepEqual(wf.steps.merge_to_main.ackRequest, {
-      digest, file: ackFile, items: [{ path: 'scripts/test/x.test.mjs', detail: '1 skip marker(s) added' }],
+      digest, file: ackFile, items: [{ path: 'scripts/test/x.test.mjs', detail: '1 skip marker(s) added' }], expectedCount: 1,
     });
+    // No automatic review unless the project turns it on.
+    assert.equal(wf.steps.merge_to_main.autoReview, undefined);
 
     // Only exactly that digest, and only with an approver.
     const wrong = await srv.post('/api/workflow/advance', { action: 'acknowledge_gate', digest: 'a'.repeat(64), approvedBy: 'owner' });
