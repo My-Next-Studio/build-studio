@@ -326,6 +326,7 @@ function deriveDependabotAlerts(alerts, project) {
         // installable today — see fix-reachability.js. Carried on the alert so
         // the lockfile read happens once, in the layer that is allowed to do IO.
         patchedVersion: a.security_vulnerability?.first_patched_version?.identifier || null,
+        vulnerableRange: a.security_vulnerability?.vulnerable_version_range || null,
         ecosystem: a.dependency?.package?.ecosystem || null,
         manifestPath: a.dependency?.manifest_path || null,
         // Lets npm's audit report be matched to THIS advisory rather than just

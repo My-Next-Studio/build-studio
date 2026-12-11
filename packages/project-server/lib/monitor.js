@@ -488,7 +488,7 @@ function createMonitor(config, deps = {}) {
     const lock = manifestCache.get(key);
     if (!lock) return alert;
     let heldBy = [];
-    try { heldBy = reach.npmHeldBy(lock, alert.pkg, alert.patchedVersion); } catch { heldBy = []; }
+    try { heldBy = reach.npmHeldBy(lock, alert.pkg, alert.patchedVersion, alert.vulnerableRange); } catch { heldBy = []; }
     return heldBy.length ? { ...alert, heldBy } : alert;
   }
 

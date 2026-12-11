@@ -21,7 +21,18 @@ that move underneath you without your having edited anything.
 
 ---
 
-## 2026-12-11 — Advisories blocked upstream fold into one line per package
+## 2026-12-11 — Advisories blocked upstream fold into one line per package; Monitor can watch Build Studio's own repo
+
+### Added
+
+- **Monitor can watch Build Studio's own repository.** Managed projects get
+  their Dependabot advisories and failing scheduled jobs into the Monitor tab
+  through their project-server, but Build Studio has none, so its own
+  advisories showed only on GitHub. With `self_monitor` set in
+  `~/.build-studio/config.json` (see Upgrade steps), the hub runs the same
+  monitor against your Build Studio checkout. Its rows appear under the project
+  name `build-studio`, with the same labels and fix commands. This is off
+  unless configured.
 
 ### Changed
 
@@ -47,10 +58,29 @@ its project-servers. The package name in the folded line comes from the
 project-server, so a project-server that has not restarted shows the line
 without it.
 
+To have Monitor watch Build Studio's own repository (optional), add this to
+`~/.build-studio/config.json`, with your fork's `owner/name` and the absolute
+path of your checkout:
+
+```json
+"self_monitor": { "repo": "owner/build-studio", "path": "/absolute/path/to/build-studio" }
+```
+
+The `gh` login must be able to read that repo's Dependabot alerts, which needs
+admin or security access. On a clone of a repo you don't administer, leave it
+off. The setting is read on every poll, so changing it needs no restart.
+
 **In each managed project**: nothing to do.
 
 ### Notes for forks
 
+- `self_monitor` deliberately has no default. It is not derived from the
+  running app (the installed bundle is not a checkout), and turning it on for
+  every clone would give anyone without admin rights on the upstream repo a
+  permanent error row.
+- Upstream rows only name dependents whose installed copy is actually inside
+  the advisory's vulnerable range. Advisory rows now carry `vulnerableRange`
+  (GitHub's `vulnerable_version_range`) for that purpose.
 - `/api/monitor/alerts` rows with `fix: 'upstream'` on npm may now carry
   `heldBy: string[]`, the packages whose declared range excludes the patched
   version (or every package that brings the vulnerable one in, when none

@@ -5,6 +5,7 @@ export const dynamic = 'force-dynamic'
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { registry, processManager } = require(/* turbopackIgnore: true */ '@build-studio/shared')
+import { selfMonitorResult, SELF_NAME } from '@/lib/self-monitor'
 
 // The cross-project alert list behind the Monitor tab.
 //
@@ -82,6 +83,26 @@ export async function GET() {
       ? r.value
       : { name: projects[i]?.name ?? 'unknown', running: false, alerts: [] as Alert[], warning: String(r.reason?.message || r.reason) }
   )
+
+  // Build Studio's own repo, when self_monitor is configured — see
+  // lib/self-monitor.ts. Skipped if a managed project already carries the name,
+  // so the same repo is never listed twice.
+  if (!perProject.some((p) => p.name === SELF_NAME)) {
+    try {
+      const self = selfMonitorResult()
+      if (self) {
+        perProject.push({
+          name: SELF_NAME,
+          running: true,
+          configured: self.configured,
+          warning: self.warning,
+          alerts: self.alerts as Alert[],
+        })
+      }
+    } catch (e) {
+      perProject.push({ name: SELF_NAME, running: false, alerts: [] as Alert[], warning: String((e as Error)?.message || e) })
+    }
+  }
 
   const alerts = perProject.flatMap((p) => p.alerts)
   alerts.sort((a, b) => {

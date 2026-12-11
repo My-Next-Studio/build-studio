@@ -466,22 +466,69 @@ function npmUpdateTargets(planned, lock, pkgName) {
 }
 
 /**
+ * Is `versionStr` inside a GitHub advisory's `vulnerable_version_range`?
+ * GitHub's grammar is comma-separated clauses with a space after the operator
+ * (`>= 7.4.0, <= 11.0.7`, `< 8.0.0`, `= 1.2.3`). null = not understood.
+ */
+function inAdvisoryRange(versionStr, ghRange) {
+  const version = parseVersion(versionStr);
+  if (!version || typeof ghRange !== 'string' || !ghRange.trim()) return null;
+  for (const clause of ghRange.split(',')) {
+    const ok = satisfiesTerm(version, clause.trim().replace(/^(>=|<=|>|<|=)\s+/, '$1'));
+    if (ok === null) return null;
+    if (!ok) return false;
+  }
+  return true;
+}
+
+/**
+ * The version of `pkgName` that the package at `ownerKey` actually resolves to,
+ * by npm's lookup rule: its own node_modules first, then each ancestor's, then
+ * the root. `''` is the root manifest.
+ */
+function npmResolvedVersion(lock, ownerKey, pkgName) {
+  const packages = lock && lock.packages;
+  if (!packages || typeof packages !== 'object') return null;
+  let base = ownerKey === '(root)' ? '' : String(ownerKey || '');
+  for (;;) {
+    const candidate = `${base ? `${base}/` : ''}node_modules/${pkgName}`;
+    const hit = packages[candidate];
+    if (hit && typeof hit.version === 'string') return hit.version;
+    if (!base) return null;
+    const i = base.lastIndexOf('node_modules/');
+    base = i <= 0 ? '' : base.slice(0, i - 1);
+  }
+}
+
+/**
  * Which packages an `upstream` row is waiting on — the subject of the wait.
  *
  * "Blocked upstream" without saying by whom leaves you unable to tell whether
  * twenty-five rows are twenty-five problems or one, or which release to watch.
- * Preferred answer: the parents whose declared range excludes the patched
- * version. When none do (npm's verdict can see a block the range math cannot),
- * every package that brings the vulnerable one in is still the honest answer —
- * one of them has to move.
+ *
+ * Only dependents that actually resolve to a VULNERABLE copy count, when the
+ * advisory's range is known: eslint pulling in an old, unaffected minimatch 3 is
+ * not what a minimatch 9/10 advisory is waiting on, and naming it sends you to
+ * watch the wrong release. Among those, preferred answer: the parents whose
+ * declared range excludes the patched version. When none do (npm's verdict can
+ * see a block the range math cannot), every such dependent is still the honest
+ * answer — one of them has to move.
  *
  * The root manifest is skipped: a direct dependency is not waiting on anyone.
  *
+ * @param {string} [vulnerableRange]  GitHub's vulnerable_version_range
  * @returns {string[]} sorted package names; empty when the lockfile says nothing
  */
-function npmHeldBy(lock, pkgName, patchedVersion) {
-  const ranges = npmRangesFor(lock, pkgName);
+function npmHeldBy(lock, pkgName, patchedVersion, vulnerableRange) {
+  let ranges = npmRangesFor(lock, pkgName);
   if (!ranges || ranges.length === 0) return [];
+  if (vulnerableRange) {
+    const affected = ranges.filter(({ owner }) =>
+      inAdvisoryRange(npmResolvedVersion(lock, owner, pkgName), vulnerableRange) === true);
+    // Fail open to the unfiltered list if nothing could be attributed: an
+    // over-broad answer beats an empty one.
+    if (affected.length) ranges = affected;
+  }
   const names = (list) => [...new Set(list
     .map(({ owner }) => packageNameFromLockKey(owner))
     .filter(Boolean))].sort();
@@ -536,6 +583,8 @@ module.exports = {
   classifyNpmFromUpdatePlan,
   npmUpdateTargets,
   npmHeldBy,
+  npmResolvedVersion,
+  inAdvisoryRange,
   packageNameFromLockKey,
   classifyPip,
   pyprojectConstraint,

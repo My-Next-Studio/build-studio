@@ -481,3 +481,49 @@ test('npmHeldBy skips the root and says nothing when nothing declares the packag
   assert.deepStrictEqual(npmHeldBy({ packages: {} }, 'tar', '7.0.0'), []);
   assert.deepStrictEqual(npmHeldBy(null, 'tar', '7.0.0'), []);
 });
+
+test('inAdvisoryRange reads GitHub vulnerable_version_range', () => {
+  const { inAdvisoryRange } = require('./fix-reachability');
+  assert.strictEqual(inAdvisoryRange('9.0.9', '>= 7.4.0, <= 11.0.7'), true);
+  assert.strictEqual(inAdvisoryRange('3.1.5', '>= 7.4.0, <= 11.0.7'), false);
+  assert.strictEqual(inAdvisoryRange('7.5.24', '< 8.0.0'), true);
+  assert.strictEqual(inAdvisoryRange('8.0.0', '< 8.0.0'), false);
+  assert.strictEqual(inAdvisoryRange('1.2.3', '= 1.2.3'), true);
+  assert.strictEqual(inAdvisoryRange('1.2.3', 'garbage'), null);
+  assert.strictEqual(inAdvisoryRange(null, '< 8.0.0'), null);
+});
+
+test('npmResolvedVersion follows npm lookup: own node_modules, ancestors, root', () => {
+  const { npmResolvedVersion } = require('./fix-reachability');
+  const lock = { packages: {
+    'node_modules/minimatch': { version: '3.1.5' },
+    'node_modules/app-builder-lib/node_modules/minimatch': { version: '10.2.6' },
+    'node_modules/app-builder-lib/node_modules/x': { version: '1.0.0' },
+  } };
+  assert.strictEqual(npmResolvedVersion(lock, 'node_modules/app-builder-lib', 'minimatch'), '10.2.6');
+  assert.strictEqual(npmResolvedVersion(lock, 'node_modules/app-builder-lib/node_modules/x', 'minimatch'), '10.2.6');
+  assert.strictEqual(npmResolvedVersion(lock, 'node_modules/eslint', 'minimatch'), '3.1.5');
+  assert.strictEqual(npmResolvedVersion(lock, '(root)', 'minimatch'), '3.1.5');
+  assert.strictEqual(npmResolvedVersion(lock, 'node_modules/eslint', 'nope'), null);
+});
+
+test('npmHeldBy ignores dependents of an unaffected copy', () => {
+  const { npmHeldBy } = require('./fix-reachability');
+  // The real case: eslint keeps an old, unaffected minimatch 3 hoisted at the
+  // root; only the packages resolving to 9.x / 10.x are what the advisory waits on.
+  const lock = { packages: {
+    'node_modules/minimatch': { version: '3.1.5' },
+    'node_modules/eslint': { dependencies: { minimatch: '^3.1.2' } },
+    'node_modules/app-builder-lib': { dependencies: { minimatch: '^10.2.5' } },
+    'node_modules/app-builder-lib/node_modules/minimatch': { version: '10.2.6' },
+    'node_modules/@electron/universal': { dependencies: { minimatch: '^9.0.3' } },
+    'node_modules/@electron/universal/node_modules/minimatch': { version: '9.0.9' },
+  } };
+  assert.deepStrictEqual(
+    npmHeldBy(lock, 'minimatch', '11.0.1', '>= 7.0.0, < 11.0.1'),
+    ['@electron/universal', 'app-builder-lib']);
+  // Without the advisory's range, the old behaviour stands.
+  assert.deepStrictEqual(
+    npmHeldBy(lock, 'minimatch', '11.0.1'),
+    ['@electron/universal', 'app-builder-lib', 'eslint']);
+});

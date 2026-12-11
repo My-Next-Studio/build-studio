@@ -5,6 +5,7 @@ export const dynamic = 'force-dynamic'
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { processManager } = require(/* turbopackIgnore: true */ '@build-studio/shared')
+import { enableSelfAlerts, SELF_NAME } from '@/lib/self-monitor'
 
 // POST /api/monitor/enable-alerts { project } — proxy to that project's server.
 //
@@ -45,6 +46,20 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'invalid body' }, { status: 400 })
   }
   if (!project) return NextResponse.json({ error: 'project required' }, { status: 400 })
+
+  // Build Studio's own repo has no project-server; its monitor runs in this
+  // process (lib/self-monitor.ts). A registered project of the same name wins.
+  if (project === SELF_NAME) {
+    try {
+      const status = await processManager.getStatus(project).catch(() => null)
+      if (!status?.running) {
+        const out = await enableSelfAlerts()
+        if (out !== null) return NextResponse.json({ ok: true, project })
+      }
+    } catch (e) {
+      return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 })
+    }
+  }
 
   try {
     const status = await processManager.getStatus(project)
