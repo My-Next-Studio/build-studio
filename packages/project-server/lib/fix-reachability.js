@@ -466,6 +466,33 @@ function npmUpdateTargets(planned, lock, pkgName) {
 }
 
 /**
+ * Which packages an `upstream` row is waiting on — the subject of the wait.
+ *
+ * "Blocked upstream" without saying by whom leaves you unable to tell whether
+ * twenty-five rows are twenty-five problems or one, or which release to watch.
+ * Preferred answer: the parents whose declared range excludes the patched
+ * version. When none do (npm's verdict can see a block the range math cannot),
+ * every package that brings the vulnerable one in is still the honest answer —
+ * one of them has to move.
+ *
+ * The root manifest is skipped: a direct dependency is not waiting on anyone.
+ *
+ * @returns {string[]} sorted package names; empty when the lockfile says nothing
+ */
+function npmHeldBy(lock, pkgName, patchedVersion) {
+  const ranges = npmRangesFor(lock, pkgName);
+  if (!ranges || ranges.length === 0) return [];
+  const names = (list) => [...new Set(list
+    .map(({ owner }) => packageNameFromLockKey(owner))
+    .filter(Boolean))].sort();
+  const excluding = patchedVersion
+    ? ranges.filter(({ range }) => satisfiesNpmRange(patchedVersion, range) === false)
+    : [];
+  const held = names(excluding);
+  return held.length ? held : names(ranges);
+}
+
+/**
  * The command that actually resolves a `refresh`. Shown verbatim in the UI —
  * a badge saying "one command" without naming it just relocates the puzzle.
  */
@@ -508,6 +535,7 @@ module.exports = {
   npmInstalledCopies,
   classifyNpmFromUpdatePlan,
   npmUpdateTargets,
+  npmHeldBy,
   packageNameFromLockKey,
   classifyPip,
   pyprojectConstraint,

@@ -21,6 +21,44 @@ that move underneath you without your having edited anything.
 
 ---
 
+## 2026-12-11 — Advisories blocked upstream fold into one line per package
+
+### Changed
+
+- **Monitor: advisories that are "blocked upstream" no longer sit in the
+  severity groups.** They are folded into one line per project and package in a
+  new *Waiting on upstream* section at the bottom of the tab, which names the
+  package that has to release first (for example `tar · 25 advisories · worst
+  critical — waiting on @railway/cli to allow a patched tar`). **Show** expands
+  the individual advisories. Before this, one dependency stuck on an old major
+  could put dozens of rows under Critical and High that nobody could act on.
+  The "open" count in the tab header no longer includes these rows. It shows
+  them separately as "N waiting upstream", and the empty-state text no longer
+  says "no open advisories" while some are waiting. The day the parent ships a
+  release that allows the fix, the rows are classified again and leave the
+  section by themselves.
+
+### Upgrade steps
+
+**In Build Studio**: rebuild the hub and run the full inject
+(`cd packages/hub && npx next build`, then
+`cd packages/desktop && node inject-resources.js`), then restart the app and
+its project-servers. The package name in the folded line comes from the
+project-server, so a project-server that has not restarted shows the line
+without it.
+
+**In each managed project**: nothing to do.
+
+### Notes for forks
+
+- `/api/monitor/alerts` rows with `fix: 'upstream'` on npm may now carry
+  `heldBy: string[]`, the packages whose declared range excludes the patched
+  version (or every package that brings the vulnerable one in, when none
+  visibly does). The field is additive and absent when the lockfile says
+  nothing.
+
+---
+
 ## 2026-12-07 — A flagged merge can be approved by an automatic review; a held run stays held; a Codex agent that does nothing is started again
 
 ### Added

@@ -13,6 +13,12 @@ import Link from 'next/link'
 // Grouped by severity rather than by project because that is how a morning
 // triage actually reads: worst first, wherever it happens to live.
 //
+// The exception is advisories blocked upstream. Those are folded into one line
+// per package at the bottom, because one dependency stuck on an old major can
+// carry dozens of advisories — twenty-five `tar` rows sat at the top of the list
+// under Critical and High, none of them anything you could act on, all of them
+// waiting on the same release of the same parent.
+//
 // Every row is derived on each poll. There is no dismiss button by design — an
 // alert is visible exactly as long as its condition holds, so fixing the thing
 // is the only interaction, and nothing here can drift out of step with reality.
@@ -29,6 +35,10 @@ interface Alert {
   since: string | null
   /** How much of you this row needs — see FIX_LABEL in monitor-alerts.js. */
   fix?: 'ready' | 'major' | 'refresh' | 'breaking' | 'upstream' | 'blocked' | 'none' | 'inactive'
+  /** The vulnerable package's name (advisories only). */
+  pkg?: string
+  /** For an `upstream` row: the packages that have to release first. */
+  heldBy?: string[]
   /** For a `refresh` row: the exact command that clears it. */
   command?: string | null
   /** Why no verdict was reached — e.g. npm cannot resolve this tree. */
@@ -141,7 +151,12 @@ export function MonitorTab() {
     }
   }, [poll])
 
-  const actionable = alerts.filter((a) => a.severity !== 'info')
+  // Blocked-upstream rows leave the severity groups and the "open" count: they
+  // are listed once per package in their own section at the bottom instead.
+  const waiting = alerts.filter((a) => a.fix === 'upstream')
+  const listed = alerts.filter((a) => a.fix !== 'upstream')
+  const actionable = listed.filter((a) => a.severity !== 'info')
+  const waitingGroups = groupWaiting(waiting)
   const readyCount = alerts.filter((a) => a.fix === 'ready').length
   const refreshCount = alerts.filter((a) => a.fix === 'refresh').length
   // 'upstream' is deliberately absent from every count. It is not a decision
@@ -190,6 +205,11 @@ export function MonitorTab() {
             {needsYou} need{needsYou === 1 ? 's' : ''} a decision
           </div>
         )}
+        {loaded && waiting.length > 0 && (
+          <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>
+            {waiting.length} waiting upstream
+          </div>
+        )}
       </div>
 
       {error && (
@@ -206,12 +226,15 @@ export function MonitorTab() {
           border: '1px solid var(--border)', borderRadius: 6, padding: '18px 16px',
           fontSize: 12, color: 'var(--muted)',
         }}>
-          All clear — no failing scheduled jobs and no open advisories.
+          {/* "No open advisories" would be false while some wait upstream. */}
+          {waiting.length > 0
+            ? `Nothing to act on — ${waiting.length} ${waiting.length === 1 ? 'advisory waits' : 'advisories wait'} on someone else's release (below).`
+            : 'All clear — no failing scheduled jobs and no open advisories.'}
         </div>
       )}
 
       {SEVERITY_ORDER.map((sev) => {
-        const group = alerts.filter((a) => a.severity === sev)
+        const group = listed.filter((a) => a.severity === sev)
         if (group.length === 0) return null
         const style = SEVERITY_STYLE[sev]
         return (
@@ -235,9 +258,117 @@ export function MonitorTab() {
         )
       })}
 
+      {waitingGroups.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div style={{
+            fontSize: 10, fontWeight: 700, textTransform: 'uppercase',
+            letterSpacing: '0.1em', color: 'var(--text-dim)',
+          }}>
+            Waiting on upstream · {waiting.length}
+          </div>
+          {waitingGroups.map((g) => (
+            <WaitingRow key={g.key} group={g} />
+          ))}
+        </div>
+      )}
+
       {notRunning.length > 0 && (
         <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>
           Not polled (server stopped): {notRunning.map((p) => p.name).join(', ')}
+        </div>
+      )}
+    </div>
+  )
+}
+
+interface WaitingGroup {
+  key: string
+  project: string
+  pkg: string
+  heldBy: string[]
+  worst: string
+  alerts: Alert[]
+}
+
+/**
+ * One group per project and package. Keyed on the package, not the advisory,
+ * because the thing you wait for is one release that clears all of them at
+ * once — and the day it lands, every row turns into a single `refresh` again
+ * and leaves this section by itself.
+ */
+function groupWaiting(alerts: Alert[]): WaitingGroup[] {
+  const byKey = new Map<string, WaitingGroup>()
+  for (const a of alerts) {
+    const pkg = a.pkg || a.title
+    const key = `${a.project}:${pkg}`
+    let g = byKey.get(key)
+    if (!g) {
+      g = { key, project: a.project, pkg, heldBy: [], worst: a.severity, alerts: [] }
+      byKey.set(key, g)
+    }
+    g.alerts.push(a)
+    for (const h of a.heldBy || []) if (!g.heldBy.includes(h)) g.heldBy.push(h)
+    if (SEVERITY_ORDER.indexOf(a.severity as typeof SEVERITY_ORDER[number])
+      < SEVERITY_ORDER.indexOf(g.worst as typeof SEVERITY_ORDER[number])) g.worst = a.severity
+  }
+  return [...byKey.values()].sort((x, y) =>
+    SEVERITY_ORDER.indexOf(x.worst as typeof SEVERITY_ORDER[number])
+      - SEVERITY_ORDER.indexOf(y.worst as typeof SEVERITY_ORDER[number])
+    || x.project.localeCompare(y.project) || x.pkg.localeCompare(y.pkg))
+}
+
+function WaitingRow({ group }: { group: WaitingGroup }) {
+  const [open, setOpen] = useState(false)
+  const n = group.alerts.length
+  const badge = FIX_BADGE.upstream
+  const worst = SEVERITY_STYLE[group.worst]?.label.toLowerCase() || group.worst
+  // Naming the parent is what makes the row useful: it says which release to
+  // watch for, and whether this is yours to chase at all.
+  const why = group.heldBy.length
+    ? `waiting on ${group.heldBy.join(', ')} to allow a patched ${group.pkg}`
+    : `waiting on an upstream release that allows a patched ${group.pkg}`
+  return (
+    <div style={{
+      border: '1px solid var(--border)', borderLeft: '2px solid var(--text-dim)',
+      borderRadius: 6, padding: '10px 12px', background: 'var(--surface)',
+    }}>
+      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+        <div style={{ minWidth: 0, flex: '1 1 auto' }}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--accent)' }}>{group.project}</span>
+            <span style={{
+              fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em',
+              color: badge.color, border: `1px solid ${badge.color}`, borderRadius: 3,
+              padding: '0 4px', whiteSpace: 'nowrap',
+            }}>
+              {badge.label}
+            </span>
+            <span style={{ fontSize: 12, color: 'var(--text)' }}>
+              {group.pkg} · {n} {n === 1 ? 'advisory' : 'advisories'} · worst {worst}
+            </span>
+          </div>
+          <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 3 }}>{why}</div>
+        </div>
+        <button
+          onClick={() => setOpen((o) => !o)}
+          style={{
+            flexShrink: 0, fontSize: 11, color: 'var(--text-dim)',
+            border: '1px solid var(--border)', borderRadius: 4, padding: '3px 8px',
+            fontFamily: 'var(--mono)', background: 'transparent', cursor: 'pointer',
+          }}
+        >
+          {open ? 'hide' : `show ${n}`}
+        </button>
+      </div>
+      {open && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 10 }}>
+          {group.alerts.map((a) => (
+            <AlertRow
+              key={`${a.project}:${a.id}`}
+              alert={a}
+              color={SEVERITY_STYLE[a.severity]?.color || 'var(--text-dim)'}
+            />
+          ))}
         </div>
       )}
     </div>

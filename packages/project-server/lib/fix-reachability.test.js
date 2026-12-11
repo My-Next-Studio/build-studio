@@ -448,3 +448,36 @@ test('extractPlanText returns the preamble, and nothing when JSON stands alone',
   assert.match(extractPlanText('change a 1 => 2\n{\n"x":1\n}\n'), /change a 1 => 2/);
   assert.strictEqual(extractPlanText('{"x":1}'), '');
 });
+
+test('npmHeldBy names the parent whose range excludes the fix', () => {
+  const { npmHeldBy } = require('./fix-reachability');
+  // The real case: @railway/cli wants tar ^6 and every fix is in tar 7.
+  const lock = { packages: {
+    '': { devDependencies: { '@railway/cli': '5.74.0' } },
+    'node_modules/@railway/cli': { dependencies: { tar: '^6.1.11' } },
+    'node_modules/other': { dependencies: { tar: '>=6' } },
+    'node_modules/tar': { version: '6.2.1' },
+  } };
+  assert.deepStrictEqual(npmHeldBy(lock, 'tar', '7.5.19'), ['@railway/cli']);
+});
+
+test('npmHeldBy falls back to every dependent when no range excludes the fix', () => {
+  const { npmHeldBy } = require('./fix-reachability');
+  // npm can call a fix unreachable when range math cannot see why; one of the
+  // packages that bring it in still has to move, so name them all.
+  const lock = { packages: {
+    '': { dependencies: { a: '^1.0.0' } },
+    'node_modules/b/node_modules/undici': { version: '7.24.8' },
+    'node_modules/b': { dependencies: { undici: '*' } },
+    'node_modules/a': { dependencies: { undici: '>=7' } },
+  } };
+  assert.deepStrictEqual(npmHeldBy(lock, 'undici', '7.28.0'), ['a', 'b']);
+});
+
+test('npmHeldBy skips the root and says nothing when nothing declares the package', () => {
+  const { npmHeldBy } = require('./fix-reachability');
+  const lock = { packages: { '': { dependencies: { tar: '^6.0.0' } } } };
+  assert.deepStrictEqual(npmHeldBy(lock, 'tar', '7.0.0'), []);
+  assert.deepStrictEqual(npmHeldBy({ packages: {} }, 'tar', '7.0.0'), []);
+  assert.deepStrictEqual(npmHeldBy(null, 'tar', '7.0.0'), []);
+});

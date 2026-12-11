@@ -470,6 +470,28 @@ function createMonitor(config, deps = {}) {
     return null;
   }
 
+  /**
+   * Name who an `upstream` row is waiting on. The Monitor tab folds these rows
+   * into one line per package, and that line is only useful if it says which
+   * release to watch for — see npmHeldBy.
+   */
+  function withHeldBy(alert) {
+    if (!alert || alert.fix !== 'upstream') return alert;
+    if (String(alert.ecosystem || '').toLowerCase() !== 'npm') return alert;
+    // Parsed once per pass: one package often carries dozens of advisories.
+    const key = `parsed:${alert.manifestPath}`;
+    if (!manifestCache.has(key)) {
+      let parsed = null;
+      try { parsed = JSON.parse(readLock(alert.manifestPath) || 'null'); } catch { parsed = null; }
+      manifestCache.set(key, parsed);
+    }
+    const lock = manifestCache.get(key);
+    if (!lock) return alert;
+    let heldBy = [];
+    try { heldBy = reach.npmHeldBy(lock, alert.pkg, alert.patchedVersion); } catch { heldBy = []; }
+    return heldBy.length ? { ...alert, heldBy } : alert;
+  }
+
   /** The derived alert list. Sorted worst-first; nothing is stored. */
   function getAlerts() {
     // Fresh per pass, so an edited lockfile is picked up on the next poll rather
@@ -501,7 +523,7 @@ function createMonitor(config, deps = {}) {
           reachability: reachabilityOf,
         }
       );
-      out.push(...advisories);
+      out.push(...advisories.map(withHeldBy));
       // Seeing without acting is its own condition, and the one that lets
       // advisories pile up unattended — so it is reported, not inferred.
       if (dep.autofix && dep.autofix.enabled === false) {
