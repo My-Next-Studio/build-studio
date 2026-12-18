@@ -8,6 +8,7 @@ const { createCache } = require('./github-cache');
 const alertsLib = require('./monitor-alerts');
 const reach = require('./fix-reachability');
 const { assertInside } = require('./path-guard');
+const { stripHubEnv } = require('./hub-env');
 
 const execFileAsync = promisify(execFile);
 
@@ -41,6 +42,23 @@ const TTL_ALERTS = 15 * 60 * 1000;      // advisories change rarely
 const JUST_FINISHED_MS = 10 * 60 * 1000;
 
 const RUN_FIELDS = 'databaseId,status,conclusion,displayTitle,createdAt,updatedAt,event,workflowName,url';
+
+/**
+ * The environment npm runs in: this process's, minus the hub's own variables.
+ *
+ * A project-server strips them at startup (lib/hub-env.js), but this module
+ * also runs inside the hub itself, for Build Studio's own repository (hub
+ * lib/self-monitor.ts) — and the hub runs with NODE_ENV=production. npm then
+ * resolves a different tree: `npm audit fix --dry-run` planned ten `semver`
+ * changes that a normal run does not, so every advisory in the repo read as
+ * "run one command" while the command fixed none of them. Passing the
+ * environment explicitly makes the answer independent of the host process.
+ */
+function npmEnv() {
+  const env = { ...process.env };
+  stripHubEnv(env);
+  return env;
+}
 
 /** npm errors are pages long; a row can show one line of it. */
 function firstLine(msg) {
@@ -276,7 +294,7 @@ function createMonitor(config, deps = {}) {
           try {
             const r = await execFileAsync(
               'npm', ['audit', 'fix', '--dry-run', '--json', '--include=dev'],
-              { cwd, timeout: 60000, maxBuffer: 16 * 1024 * 1024 });
+              { cwd, env: npmEnv(), timeout: 60000, maxBuffer: 16 * 1024 * 1024 });
             out = r.stdout;
           } catch (e) {
             if (!(e && typeof e.stdout === 'string' && e.stdout.trim())) throw e;
@@ -299,7 +317,7 @@ function createMonitor(config, deps = {}) {
         fetch: async () => {
           const { stdout } = await execFileAsync(
             'npm', ['update', '--dry-run', '--include=dev'],
-            { cwd, timeout: 120000, maxBuffer: 16 * 1024 * 1024 });
+            { cwd, env: npmEnv(), timeout: 120000, maxBuffer: 16 * 1024 * 1024 });
           return String(stdout || '');
         },
         ttlFor: () => TTL_ALERTS,
@@ -602,4 +620,4 @@ function createMonitor(config, deps = {}) {
   return { getCi, getAlerts, getSummary, prime, enableAlerts };
 }
 
-module.exports = { createMonitor, TTL_RUN_IN_FLIGHT, TTL_RUN_IDLE, TTL_ALERTS };
+module.exports = { createMonitor, npmEnv, TTL_RUN_IN_FLIGHT, TTL_RUN_IDLE, TTL_ALERTS };

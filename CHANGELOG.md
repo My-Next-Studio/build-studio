@@ -21,6 +21,34 @@ that move underneath you without your having edited anything.
 
 ---
 
+## 2026-12-18 — Build Studio's own advisories no longer claim a fix that does nothing
+
+### Fixed
+
+- **Monitor: Build Studio's own advisories said "run one command" when the
+  command fixed nothing.** With `self_monitor` configured, every advisory on
+  Build Studio's repository showed the green "run one command" badge with
+  `npm audit fix`. Running it changes nothing: the fixes are all blocked until
+  `electron-builder` releases a version that allows them. The monitor for Build
+  Studio's own repo runs inside the hub, which runs with
+  `NODE_ENV=production`, and under that setting npm plans a different
+  dependency tree (it wanted to change ten `semver` copies). The checks behind
+  the badge now run npm without the hub's environment variables, wherever they
+  are hosted. The rows show "blocked upstream" again and name the package to
+  wait for. Managed projects were not affected, because their project-servers
+  already strip these variables.
+
+### Upgrade steps
+
+**In Build Studio**: sync the project-server code
+(`cd packages/desktop && node inject-resources.js --sync-only`) and restart the
+app. The hub loads the monitor code at startup, so restarting only the
+project-servers is not enough.
+
+**In each managed project**: nothing to do.
+
+---
+
 ## 2026-12-11 — Advisories blocked upstream fold into one line per package; Monitor can watch Build Studio's own repo
 
 ### Added

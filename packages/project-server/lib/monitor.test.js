@@ -319,3 +319,27 @@ test('no runs at all yields a null light rather than a crash', async () => {
   assert.equal(m.getCi().run, null);
   assert.equal(m.getCi().configured, true);
 });
+
+test('npm probes run without the hub environment, whatever process hosts them', () => {
+  // The monitor also runs inside the hub (Build Studio's own repo), which has
+  // NODE_ENV=production; npm then planned semver changes a normal run does not,
+  // and every advisory read as "run one command".
+  const { npmEnv } = require('./monitor');
+  const saved = { NODE_ENV: process.env.NODE_ENV, X: process.env.__NEXT_PRIVATE_STANDALONE_CONFIG };
+  process.env.NODE_ENV = 'production';
+  process.env.__NEXT_PRIVATE_STANDALONE_CONFIG = '{}';
+  try {
+    const env = npmEnv();
+    assert.equal(env.NODE_ENV, undefined);
+    assert.equal(env.__NEXT_PRIVATE_STANDALONE_CONFIG, undefined);
+    assert.equal(env.PATH, process.env.PATH);
+    // The host's own environment is left alone.
+    assert.equal(process.env.NODE_ENV, 'production');
+  } finally {
+    if (saved.NODE_ENV === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = saved.NODE_ENV;
+    if (saved.X === undefined) delete process.env.__NEXT_PRIVATE_STANDALONE_CONFIG; else process.env.__NEXT_PRIVATE_STANDALONE_CONFIG = saved.X;
+  }
+  const src = require('fs').readFileSync(require.resolve('./monitor'), 'utf8');
+  assert.equal((src.match(/execFileAsync\(\s*'npm'/g) || []).length, 2, 'two npm probes');
+  assert.equal((src.match(/env: npmEnv\(\)/g) || []).length, 2, 'both npm probes pass npmEnv()');
+});
