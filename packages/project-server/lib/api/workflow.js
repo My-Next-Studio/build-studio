@@ -5455,7 +5455,12 @@ ${simEnvLine}${devUrlEnvLine}${runIdEnvLine}${suiteEnvLine}${codexGateEnvLine}co
       // nothing else (owned-execution.js qaNonTestChanges). Anything else it
       // changed is not reviewed by anyone: hold for the owner.
       if (wf.currentStep === 'qa_validation' && owned.isOwned(wf)) {
-        const strayFiles = owned.qaNonTestChanges(projectRoot, wf.qaTestedHead);
+        const strayFiles = owned.qaNonTestChanges(projectRoot, wf.qaTestedHead, {
+          // The owner's PRD drafts land on the run's branch too; those exact
+          // commits are not QA's. The run's own spec is never excused.
+          draftCommits: require('../drafting').loadDraftCommits(),
+          protectedFiles: [wf.prdPath, wf.itemId && `backlog/${wf.itemId}.md`].filter(Boolean),
+        });
         if (strayFiles && strayFiles.length) {
           if (!step.autoAdvanceError) {
             const shown = strayFiles.slice(0, 5).join(', ') + (strayFiles.length > 5 ? `, and ${strayFiles.length - 5} more` : '');

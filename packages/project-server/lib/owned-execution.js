@@ -318,17 +318,54 @@ function isTestPath(f) {
  * acceptance tests in that step, nothing else (phoclub PHO-146, 2026-12-04: a
  * defect in QA's own test went to the builder, who may not edit it, four fix
  * rounds in a row). Null when it cannot tell.
+ *
+ * A file every commit of which in the range is a recorded Build Studio PRD
+ * draft (`draftCommits`, SHAs from lib/drafting.js loadDraftCommits) is not
+ * QA's change and is left out (phoclub PHO-169, 2026-12-18: a draft of another
+ * item committed to the run's branch during QA, and the round was held as if
+ * QA had edited a PRD and the backlog). `protectedFiles` (repo-relative, or a
+ * path suffix: the run's own PRD and backlog item) are never excused.
  */
-function qaNonTestChanges(cwd, fromHead) {
+function qaNonTestChanges(cwd, fromHead, { draftCommits = [], protectedFiles = [] } = {}) {
   if (!fromHead) return null;
+  const git = (args) => require('child_process').execFileSync('git', args, {
+    cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 16 * 1024 * 1024,
+  });
+  let changed;
   try {
-    const out = require('child_process').execFileSync('git', ['diff', '--name-only', fromHead, 'HEAD'], {
-      cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-    return out ? out.split('\n').filter((f) => f && !isTestPath(f)) : [];
+    const out = git(['diff', '--no-renames', '--name-only', fromHead, 'HEAD']).trim();
+    changed = out ? out.split('\n').filter((f) => f && !isTestPath(f)) : [];
   } catch (_) {
     return null;
   }
+  const drafts = new Set(draftCommits);
+  if (!changed.length || !drafts.size) return changed;
+
+  const isProtected = (f) => protectedFiles.some((pf) => pf && (f === pf || f.endsWith(`/${pf}`)));
+  // Only the kinds of file drafting writes (draftCommitPaths): a PRD, a backlog
+  // item, the backlog index, project-state.md, vision.md. Whatever else a
+  // recorded draft commit touched is still counted.
+  const draftable = (f) => /(^|\/)(prds|backlog)\/[^/]+\.md$/.test(f)
+    || /(^|\/)(backlog-index|project-state|vision)\.md$/.test(f);
+  // A file is excused only if every commit in the range that touched it is a
+  // recorded draft commit. If the log cannot be read, or the range holds a
+  // merge (whose changes no single commit owns), nothing is excused.
+  const byFile = new Map();
+  try {
+    if (git(['rev-list', '--merges', `${fromHead}..HEAD`]).trim()) return changed;
+    const log = git(['log', '--no-renames', '--name-only', '--format=%x1e%H', `${fromHead}..HEAD`]);
+    for (const rec of log.split('\x1e').slice(1)) {
+      const [sha, ...rest] = rec.split('\n');
+      const draft = drafts.has(sha.trim());
+      for (const f of rest.map((l) => l.trim()).filter(Boolean)) {
+        const prev = byFile.get(f);
+        byFile.set(f, prev === undefined ? draft : prev && draft);
+      }
+    }
+  } catch (_) {
+    return changed;
+  }
+  return changed.filter((f) => isProtected(f) || !draftable(f) || byFile.get(f) !== true);
 }
 
 module.exports = {

@@ -132,3 +132,73 @@ test('validation lets QA fix test-side failures in the whole suite, and only tes
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+// phoclub PHO-169, 2026-12-18: the owner's PRD draft of another item committed
+// to the run's branch mid-QA, and the round was held as if QA had edited docs.
+// Only commits Build Studio recorded as drafts are excused, by SHA: a message
+// or a path is something an agent can imitate.
+test('a recorded PRD draft commit made during QA is not counted as QA changing non-test files', () => {
+  const { qaNonTestChanges } = require('./owned-execution');
+  const { recordDraftCommit, loadDraftCommits } = require('./drafting');
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const { execFileSync } = require('child_process');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'owned-qa-draft-'));
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'owned-qa-draft-state-'));
+  const git = (...a) => execFileSync('git', a, { cwd: root, encoding: 'utf8' }).trim();
+  const write = (f, c) => { fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true }); fs.writeFileSync(path.join(root, f), c); };
+  const commitAll = (msg) => { git('add', '-A'); git('commit', '-qm', msg); return git('rev-parse', 'HEAD'); };
+  const check = (from, extra = {}) => qaNonTestChanges(root, from, { draftCommits: loadDraftCommits(stateDir), ...extra });
+  try {
+    git('init', '-q');
+    git('config', 'user.email', 't@example.com');
+    git('config', 'user.name', 'T');
+    write('docs/backlog-index.md', 'a\n');
+    write('docs/prds/PRD-1.md', 'a\n');
+    write('app.ts', 'a\n');
+    const start = commitAll('init');
+
+    // An unrecorded commit with the drafting message is not excused.
+    write('docs/prds/PRD-9.md', 'forged\n');
+    const forged = commitAll('docs(PHO-9): draft PRD');
+    assert.deepEqual(check(start), ['docs/prds/PRD-9.md']);
+    git('reset', '-q', '--hard', start);
+    assert.ok(forged);
+
+    // A recorded draft is excused.
+    write('docs/backlog-index.md', 'b\n');
+    write('docs/prds/PRD-2.md', 'new\n');
+    recordDraftCommit(commitAll('docs(PHO-2): draft PRD'), stateDir);
+    assert.deepEqual(check(start), []);
+    // A recorded draft that also touched code excuses only its draft files.
+    write('docs/prds/PRD-4.md', 'x\n');
+    write('app.ts', 'sneaked\n');
+    recordDraftCommit(commitAll('docs(PHO-4): draft PRD'), stateDir);
+    assert.deepEqual(check(start), ['app.ts']);
+    git('reset', '-q', '--hard', 'HEAD~1');
+    // ...and never the run's own PRD.
+    assert.deepEqual(check(start, { protectedFiles: ['docs/prds/PRD-2.md'] }), ['docs/prds/PRD-2.md']);
+
+    // QA editing a file the draft also touched is still QA's change.
+    write('docs/prds/PRD-2.md', 'edited by qa\n');
+    commitAll('docs: qa edit');
+    assert.deepEqual(check(start), ['docs/prds/PRD-2.md']);
+
+    // A merge in the range excuses nothing.
+    const mid = git('rev-parse', 'HEAD');
+    git('checkout', '-qb', 'side');
+    write('docs/prds/PRD-3.md', 'side\n');
+    recordDraftCommit(commitAll('docs(PHO-3): draft PRD'), stateDir);
+    git('checkout', '-q', '-');
+    git('merge', '-q', '--no-ff', '-m', 'merge side', 'side');
+    assert.deepEqual(check(mid), ['docs/prds/PRD-3.md']);
+
+    // Only full SHAs are recorded.
+    recordDraftCommit('not-a-sha', stateDir);
+    assert.ok(loadDraftCommits(stateDir).every((s) => /^[0-9a-f]{40}$/.test(s)));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});

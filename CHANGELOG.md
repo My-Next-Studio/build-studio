@@ -21,6 +21,32 @@ that move underneath you without your having edited anything.
 
 ---
 
+## 2026-12-19 — A PRD draft committed during QA no longer holds an owned run
+
+### Fixed
+
+- **Owned execution runs: a PRD draft held QA validation.** In an `owned` run QA
+  may change only tests during validation, and a round that touched anything
+  else is held for the owner ("QA round N changed files that are not tests").
+  Build Studio's own drafting commits PRDs to whatever branch is checked out,
+  which is the run's branch while one executes. A draft made while QA was
+  validating therefore looked like QA editing the PRD and the backlog, and the
+  round was held even though QA had changed only tests. Drafting now records
+  the SHA of every commit it makes in `~/.build-studio/draft-commits.json`,
+  outside the project, and the guard leaves out exactly those commits, and in
+  them only PRD and backlog files. A commit message or file path is not
+  trusted, since an agent can write either. The run's own PRD and backlog item
+  are never excused. A file QA also edited after the draft is still flagged,
+  and a round whose commits include a merge excuses nothing. Drafts committed
+  before this update are not recorded and still hold the round.
+
+### Upgrade steps
+
+**In Build Studio** — `node packages/desktop/inject-resources.js --sync-only`
+from the repo root, then restart the app.
+
+**In each managed project** — nothing to do.
+
 ## 2026-12-18 — Build Studio's own advisories no longer claim a fix that does nothing
 
 ### Fixed

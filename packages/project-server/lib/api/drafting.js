@@ -7,7 +7,7 @@ const crypto = require('crypto');
 const {
   DRAFT_STEP, draftSessionName, draftWindowName,
   loadDraftState, saveDraftState, buildDraftCommand, draftPrompt, continuePrompt,
-  ensureIgnored, draftCommitPaths, draftCommitMessage,
+  ensureIgnored, draftCommitPaths, draftCommitMessage, recordDraftCommit,
   CREATE_STORY_SKILL, CREATE_STORY_MARKER, createStoryPrompt, continueCreateStoryPrompt, ensureCreateStorySkill,
 } = require('../drafting');
 const { resolveTemplateDir } = require('../agents-md');
@@ -87,6 +87,10 @@ function createDraftingRouter(config, state, tmuxOps, {
     if (!paths.length) return null;
     const result = await scopedCommit(projectRoot, paths, draftCommitMessage(itemIds));
     if (!result.committed) console.warn(`[draft] PRD not committed: ${result.reason}`);
+    // Remembered so an owned run's QA guard knows this commit is a draft, not QA's.
+    if (result.sha) {
+      try { recordDraftCommit(result.sha); } catch (e) { console.warn(`[draft] draft commit not recorded: ${e.message}`); }
+    }
     return result;
   }
 

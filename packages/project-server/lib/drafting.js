@@ -316,6 +316,36 @@ function draftCommitPaths({ projectRoot, docsRel, itemIds, readItem, exists = fs
   return [...out].map((p) => (path.isAbsolute(p) ? rel(p) : p));
 }
 
+/**
+ * Draft commits Build Studio made, by SHA. The owned-run QA guard excuses
+ * exactly these commits and no others: a commit message or a file path is
+ * something an agent can imitate (phoclub PHO-169, 2026-12-18).
+ *
+ * Kept in Build Studio's own per-machine directory, not the project's
+ * `.build-studio/`, which is inside the repository the agents work in. Agents
+ * run as the same user, so this is not a hard boundary, but nothing an agent
+ * is pointed at lives there.
+ */
+const DRAFT_COMMITS_FILE = 'draft-commits.json';
+const DRAFT_COMMITS_DIR = path.join(require('os').homedir(), '.build-studio');
+const MAX_DRAFT_COMMITS = 2000;
+function loadDraftCommits(dir = DRAFT_COMMITS_DIR) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(dir, DRAFT_COMMITS_FILE), 'utf8'));
+    return Array.isArray(parsed.shas) ? parsed.shas.filter((s) => typeof s === 'string') : [];
+  } catch (_) {
+    return [];
+  }
+}
+function recordDraftCommit(sha, dir = DRAFT_COMMITS_DIR) {
+  if (!/^[0-9a-f]{40}$/.test(String(sha || ''))) return;
+  const shas = loadDraftCommits(dir).filter((s) => s !== sha);
+  shas.push(sha);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, DRAFT_COMMITS_FILE),
+    JSON.stringify({ shas: shas.slice(-MAX_DRAFT_COMMITS) }, null, 2) + '\n', 'utf8');
+}
+
 /** Conventional-commit message for a draft, naming the items it covers. */
 function draftCommitMessage(itemIds) {
   const ids = [...new Set(itemIds || [])];
@@ -326,6 +356,9 @@ module.exports = {
   DRAFT_STEP,
   draftCommitPaths,
   draftCommitMessage,
+  DRAFT_COMMITS_FILE,
+  loadDraftCommits,
+  recordDraftCommit,
   STATE_FILE,
   draftSessionName,
   draftWindowName,
