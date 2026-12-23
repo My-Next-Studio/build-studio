@@ -120,6 +120,9 @@ function excludeFromBackup(dir) {
 
 // ─── triage prompt ───────────────────────────────────────────────────────────
 
+// Types the triage agent's Read tool opens as something else than text.
+const TRIAGE_COPY_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp', '.pdf'];
+
 /** Compose the single-pass, propose-only prompt for the Support triage agent. */
 function composeTriagePrompt({ reportId, reportText, attachmentPaths = [], proposalFile }) {
   return [
@@ -373,13 +376,18 @@ function createSupportRouter(config, {
     const agentDefaults = config.agent_defaults || {};
     // The agent is denied every report, those handed in while it works included.
     // What it may see of this one is copied to a folder of its own for the run.
+    // Named here, never by the caller: a file called CLAUDE.md would be loaded as
+    // instructions, and a name is text from outside.
+    const copies = attachmentPaths.map((f, i) => {
+      const ext = path.extname(f).toLowerCase();
+      return path.join(triageCopyDir, `attachment-${i + 1}${TRIAGE_COPY_EXTENSIONS.includes(ext) ? ext : '.txt'}`);
+    });
     fs.rmSync(triageCopyDir, { recursive: true, force: true });
     if (attachmentPaths.length) {
       fs.mkdirSync(triageCopyDir, { recursive: true, mode: 0o700 });
       excludeFromBackupFn(triageCopyDir);
-      for (const f of attachmentPaths) fs.copyFileSync(f, path.join(triageCopyDir, path.basename(f)));
+      attachmentPaths.forEach((f, i) => fs.copyFileSync(f, copies[i]));
     }
-    const copies = attachmentPaths.map(f => path.join(triageCopyDir, path.basename(f)));
     report.status = 'triaging';
     report.decision = null;
     report.triage_error = null;

@@ -81,9 +81,10 @@ Verdicts:
 "title" is one line. "body" is the backlog item's markdown: symptom, repro, expected and actual, and your findings, in your own words, with blank lines around lists, headings and code fences. "role" is the suggested builder role or null. "reasoning" is one paragraph.`;
 }
 
-// Characters the owner could not see when approving: control, bidirectional,
-// zero-width and tag characters.
-const INVISIBLE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u061C\u200B\u200E\u200F\u202A-\u202E\u2060-\u2069\uFEFF\u{E0000}-\u{E007F}]/gu;
+// Characters the owner could not see when approving: controls, line separators
+// other than a newline, and everything Unicode draws as nothing. By property,
+// so a hand-written list can't miss one. Joined emoji come apart; they stay legible.
+const INVISIBLE = /[^\P{Cc}\n\t]|[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Co}\p{Cn}\p{Cs}\u2028\u2029]/gu;
 
 /** The checked proposal, or a thrown `invalid-proposal`. */
 function validateProposal(raw, { itemExists }) {

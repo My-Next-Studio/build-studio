@@ -37,7 +37,9 @@ that move underneath you without your having edited anything.
 - **Triage of those reports runs with read and search tools only**, inside the
   project folder: no shell, network, MCP servers or file writes. It needs a Claude
   CLI with `--restricted`. With an older one triage does not run, and the tab
-  says so.
+  says so. The agent sees attachments under neutral names, so a file called
+  `CLAUDE.md` is not read as instructions, and characters you could not see are
+  removed from what it proposes.
 - **`DELETE /api/support/reports/:id`** removes a report's text, attachments and
   proposal. A filed backlog item stays.
 
