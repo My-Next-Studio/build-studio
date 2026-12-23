@@ -229,7 +229,7 @@ Role prompts are CLI-neutral (they point at files, e.g. "read your role definiti
 - Token-cost stats parse Claude Code's session logs only — Codex and OpenCode runs report no token usage yet. (OpenCode's `--format json` emits per-step tokens + cost; wiring that up is a planned follow-up.)
 - Agent auto-resume after a process kill is claude-only; codex/opencode agents halt with a clear error instead.
 - Model selection is split: Claude models via `step_models`/`agent_defaults.model` in config.yaml, OpenCode models via the Agents-tab selectors. Consolidating these is a planned UX follow-up.
-- The one-shot launchers used by CI investigate / support triage (`oneshot.js`) and the legacy run tab currently always use claude.
+- The one-shot launchers used by CI investigate / support triage (`oneshot.js`, `support-sourced-triage.js`) and the legacy run tab currently always use claude.
 
 ---
 

@@ -3,10 +3,10 @@
 /**
  * The version of each contract this server speaks to other Studio apps, as
  * advertised in GET /api/health. Bump a number only for a breaking change to
- * that contract (docs/backlog-api-contract.md, *Versioning*), together with the
+ * that contract (docs/backlog-api-contract.md, docs/support-api-contract.md), together with the
  * doc and its contract tests; an added field is not breaking and keeps it.
  */
-const CONTRACTS = Object.freeze({ backlog: 1 });
+const CONTRACTS = Object.freeze({ backlog: 1, support: 1 });
 
 /**
  * GET /api/health. `ok`, `projectRoot` and `contracts` are part of the backlog

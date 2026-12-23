@@ -21,6 +21,41 @@ that move underneath you without your having edited anything.
 
 ---
 
+## 2026-12-23 — Other applications can hand in support reports from a product's users
+
+### Added
+
+- **Support API contract v1** (`docs/support-api-contract.md`). An application on
+  the same machine can hand in a problem report with its own id for it, start
+  triage, read the report's state and delete it. Sending the same report twice
+  gives one report. `GET /api/health` announces it as `contracts.support: 1`.
+- **Support tab: reports from a product's users are marked as such** and always
+  wait for your decision, clear bugs included. You see the whole report and the
+  text that would be filed, and can accept, ask for another triage, or close it
+  without filing anything. Images the sending application marked as private are
+  shown to you but not given to the triage agent.
+- **Triage of those reports runs with read and search tools only**, inside the
+  project folder: no shell, network, MCP servers or file writes. It needs a Claude
+  CLI with `--restricted`. With an older one triage does not run, and the tab
+  says so.
+- **`DELETE /api/support/reports/:id`** removes a report's text, attachments and
+  proposal. A filed backlog item stays.
+
+Reports you write yourself in the Support tab work as before.
+
+### Upgrade steps
+
+**In Build Studio** — rebuild the hub and inject, then restart the app:
+`cd packages/hub && npx next build`, then
+`cd packages/desktop && node inject-resources.js`.
+
+**In each managed project** — nothing to do.
+
+### Notes for forks
+
+- The text of a report with a `source` was written by a stranger. Never pass it to
+  an agent launched any other way than `lib/support-sourced-triage.js`.
+
 ## 2026-12-19 — A PRD draft committed during QA no longer holds an owned run
 
 ### Fixed

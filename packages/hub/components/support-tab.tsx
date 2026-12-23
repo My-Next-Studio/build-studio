@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useProject } from '@/lib/project-context'
 import { useProjectApi } from '@/lib/use-project-api'
 import { roleConfig, avatarSrc } from '@/lib/roles'
 
@@ -25,10 +26,28 @@ interface ReportSummary {
   status: ReportStatus
   excerpt: string
   attachments: string[]
+  /** Images the calling application asked to keep from the triage agent. */
+  owner_only_attachments: string[]
+  /** Set when another application handed the report in for one of its users. */
+  source: { app: string; id: string } | null
+  /** The whole text, for a report with a source. */
+  text?: string
+  triage_error: string | null
+  closed_by_owner: boolean
   verdict: Verdict | null
   proposal: Proposal | null
   linked_item: string | null
   linkedItemStatus: string | null
+}
+
+type Decision = 'accept' | 'reject' | 'close'
+
+const TRIAGE_ERRORS: Record<string, string> = {
+  'cli-unsupported': 'Triage did not start: the installed Claude CLI cannot limit the agent to reading. Update it, then run triage again.',
+  timeout: 'Triage took too long and was stopped.',
+  interrupted: 'Triage was interrupted by a restart.',
+  'invalid-proposal': 'Triage gave an answer that could not be used.',
+  'agent-failed': 'The triage agent stopped with an error.',
 }
 
 interface Attachment { name: string; size: number; base64: string }
@@ -171,10 +190,12 @@ export function SupportTab() {
     }
   }, [api, updateReport])
 
-  const decide = useCallback(async (id: string, accept: boolean, note: string) => {
+  const decide = useCallback(async (id: string, decision: Decision, note: string) => {
     try {
       const data: { report?: ReportSummary; error?: string } =
-        await api.post(`/support/reports/${id}/decision`, { accept, note: note || undefined })
+        await api.post(`/support/reports/${id}/decision`, {
+          accept: decision === 'accept', close: decision === 'close' || undefined, note: note || undefined,
+        })
       if (data.error) { setError(data.error); return }
       if (data.report) updateReport(data.report)
     } catch (e) {
@@ -213,7 +234,7 @@ export function SupportTab() {
             <div style={{ fontSize: 11, color: 'var(--text-dim)', lineHeight: 1.5, maxWidth: 700 }}>
               Report an issue in your own words. A propose-only triage agent classifies it; approved
               outcomes are filed to the backlog. Bugs are filed automatically — features and tasks wait
-              for your decision.
+              for your decision. Reports from other applications always wait for your decision.
             </div>
           </div>
         </div>
@@ -326,8 +347,9 @@ export function SupportTab() {
 function ReportRow({ report, onRunTriage, onDecide }: {
   report: ReportSummary
   onRunTriage: (id: string) => void
-  onDecide: (id: string, accept: boolean, note: string) => Promise<void>
+  onDecide: (id: string, decision: Decision, note: string) => Promise<void>
 }) {
+  const { baseUrl } = useProject()
   const isFixed = report.linkedItemStatus === 'Done'
   return (
     <div style={{
@@ -339,6 +361,12 @@ function ReportRow({ report, onRunTriage, onDecide }: {
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <span style={{ color: 'var(--text-dim)', fontSize: 11, letterSpacing: '0.04em' }}>{report.id}</span>
         <StatusChip status={report.status} />
+        {report.source && (
+          <span title={`Reported by a user, handed in by ${report.source.app} (${report.source.id})`} style={{
+            fontSize: 10, color: 'var(--text-dim)', padding: '1px 7px', borderRadius: 4,
+            background: 'var(--surface3)', border: '1px solid var(--border)',
+          }}>from a user · {report.source.app}</span>
+        )}
         {isFixed && <FixedChip />}
         {report.linked_item && (
           <span style={{ fontSize: 10, color: 'var(--muted)' }}>→ {report.linked_item}</span>
@@ -350,8 +378,8 @@ function ReportRow({ report, onRunTriage, onDecide }: {
       </div>
 
       {/* Excerpt */}
-      <div style={{ fontSize: 12, color: 'var(--text)', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>
-        {report.excerpt || <span style={{ color: 'var(--muted)' }}>(no text)</span>}
+      <div style={{ fontSize: 12, color: 'var(--text)', lineHeight: 1.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 320, overflow: 'auto' }}>
+        {report.text || report.excerpt || <span style={{ color: 'var(--muted)' }}>(no text)</span>}
       </div>
 
       {/* Attachments */}
@@ -367,7 +395,24 @@ function ReportRow({ report, onRunTriage, onDecide }: {
         </div>
       )}
 
+      {report.owner_only_attachments.length > 0 && (
+        <div>
+          <FieldLabel>Only for you, not shown to the triage agent</FieldLabel>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
+            {report.owner_only_attachments.map(name => (
+              <OwnerOnlyAttachment key={name} name={name}
+                url={`${baseUrl}/api/support/reports/${report.id}/attachments/${encodeURIComponent(name)}`} />
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Actions / triage state */}
+      {report.status === 'new' && report.triage_error && (
+        <div style={{ fontSize: 11, color: 'var(--red)' }}>
+          {TRIAGE_ERRORS[report.triage_error] || 'Triage did not finish.'}
+        </div>
+      )}
       {report.status === 'new' && (
         <div>
           <button onClick={() => onRunTriage(report.id)} style={primaryButtonStyle}>Run triage</button>
@@ -378,7 +423,7 @@ function ReportRow({ report, onRunTriage, onDecide }: {
           <Spinner /> Triaging… the agent is investigating this report.
         </div>
       )}
-      {report.status === 'filed' && report.proposal?.verdict === 'bug' && (
+      {report.status === 'filed' && !report.source && report.proposal?.verdict === 'bug' && (
         <div style={{ fontSize: 11, color: 'var(--green)' }}>
           Auto-filed as a bug{report.linked_item ? ` — ${report.linked_item}` : ''} (bugs need no approval).
         </div>
@@ -390,22 +435,35 @@ function ReportRow({ report, onRunTriage, onDecide }: {
   )
 }
 
+// The browser shows it only if the server recognised an image; otherwise a link.
+function OwnerOnlyAttachment({ name, url }: { name: string; url: string }) {
+  const [failed, setFailed] = useState(false)
+  return (
+    <a href={url} target="_blank" rel="noreferrer" style={{ fontSize: 10, color: 'var(--text-dim)' }}>
+      {failed ? `📎 ${name}` : (
+        <img src={url} alt={name} onError={() => setFailed(true)}
+          style={{ maxWidth: 260, maxHeight: 200, borderRadius: 4, border: '1px solid var(--border)', display: 'block' }} />
+      )}
+    </a>
+  )
+}
+
 // ─── Proposal card ──────────────────────────────────────────────────────────
 function ProposalCard({ report, onDecide }: {
   report: ReportSummary
-  onDecide: (id: string, accept: boolean, note: string) => Promise<void>
+  onDecide: (id: string, decision: Decision, note: string) => Promise<void>
 }) {
   const p = report.proposal!
   const [note, setNote] = useState('')
   // Filing waits for the project's pre-commit hook, which can take seconds.
   // Without feedback that read as "nothing happened" and invited a second click.
-  const [deciding, setDeciding] = useState<null | 'accept' | 'reject'>(null)
-  const decideOnce = async (accept: boolean) => {
+  const [deciding, setDeciding] = useState<null | Decision>(null)
+  const decideOnce = async (decision: Decision) => {
     if (deciding) return
-    setDeciding(accept ? 'accept' : 'reject')
-    try { await onDecide(report.id, accept, note) } finally { setDeciding(null) }
+    setDeciding(decision)
+    try { await onDecide(report.id, decision, note) } finally { setDeciding(null) }
   }
-  const decidable = report.status === 'proposed' && p.verdict !== 'bug'
+  const decidable = report.status === 'proposed' && (p.verdict !== 'bug' || !!report.source)
 
   return (
     <div style={{
@@ -429,6 +487,13 @@ function ProposalCard({ report, onDecide }: {
 
       {p.title && <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text)' }}>{p.title}</div>}
 
+      {/* A stranger's text shaped this, so what would be filed is shown in full. */}
+      {report.source && p.body && (
+        <div>
+          <FieldLabel>Backlog item text</FieldLabel>
+          <div style={{ fontSize: 11, color: 'var(--text)', lineHeight: 1.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 320, overflow: 'auto' }}>{p.body}</div>
+        </div>
+      )}
       {p.findings && (
         <div>
           <FieldLabel>Findings</FieldLabel>
@@ -454,14 +519,20 @@ function ProposalCard({ report, onDecide }: {
             }}
           />
           <div style={{ display: 'flex', gap: 8 }}>
-            <button onClick={() => decideOnce(true)} disabled={!!deciding}
+            <button onClick={() => decideOnce('accept')} disabled={!!deciding}
               style={{ ...primaryButtonStyle, ...(deciding ? { opacity: 0.6, cursor: 'wait' } : {}) }}>
               {deciding === 'accept' ? 'Filing…' : acceptLabel(p.verdict)}
             </button>
-            <button onClick={() => decideOnce(false)} disabled={!!deciding}
+            <button onClick={() => decideOnce('reject')} disabled={!!deciding}
               style={{ ...ghostButtonStyle, ...(deciding ? { opacity: 0.6, cursor: 'wait' } : {}) }}>
-              {deciding === 'reject' ? 'Rejecting…' : 'Reject'}
+              {deciding === 'reject' ? 'Rejecting…' : report.source ? 'Reject and triage again' : 'Reject'}
             </button>
+            {report.source && (
+              <button onClick={() => decideOnce('close')} disabled={!!deciding}
+                style={{ ...ghostButtonStyle, ...(deciding ? { opacity: 0.6, cursor: 'wait' } : {}) }}>
+                {deciding === 'close' ? 'Closing…' : 'Close, file nothing'}
+              </button>
+            )}
           </div>
         </div>
       ) : (
@@ -574,7 +645,7 @@ function outcomeText(report: ReportSummary): string {
   switch (report.status) {
     case 'filed': return report.linked_item ? `Filed as ${report.linked_item}.` : 'Filed to the backlog.'
     case 'dismissed': return report.linked_item ? `Dismissed as a duplicate of ${report.linked_item}.` : 'Dismissed as a duplicate.'
-    case 'rejected': return 'Marked invalid — nothing filed.'
+    case 'rejected': return report.closed_by_owner ? 'Closed by you — nothing filed.' : 'Marked invalid — nothing filed.'
     default: return ''
   }
 }

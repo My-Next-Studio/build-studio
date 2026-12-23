@@ -108,7 +108,7 @@ test('§2 GET /api/health advertises backlog contract version 1', async () => {
   const root = makeProject();
   await withServer(root, async (base) => {
     const r = await call(base, 'GET', '/api/health');
-    assert.deepEqual(r.body.contracts, { backlog: 1 });
+    assert.equal(r.body.contracts.backlog, 1);
   });
 });
 
