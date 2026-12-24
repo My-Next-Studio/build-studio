@@ -114,8 +114,8 @@ backlog index, and commits both.
 | `type` | `Feature` \| `Bug` \| `Task` | Optional; default `Feature`. |
 | `body` | string | Optional markdown, tidied before it is written. |
 | `depends_on` | string[] | Optional; every id must have an item file. |
-| `release` | string | Optional; the item goes at the end of that release, which is created if it does not exist. |
-| `after` / `before` | id | Optional position. Launch Studio does not send them. |
+| `release` | string | Required unless `after` or `before` is given. The item goes at the end of that release, which is created if it does not exist. |
+| `after` / `before` | id | Optional position, in place of `release`. Launch Studio does not send them. |
 
 **201** with:
 
@@ -129,7 +129,7 @@ backlog index, and commits both.
 
 **400** with `{ "error": string }` when the input is invalid: a missing title,
 an unknown type, a malformed or unknown `depends_on` id, a malformed
-`after`/`before`, or a backlog index without its markers. Nothing is written.
+`after`/`before`, no `release`, `after` or `before`, or a backlog index without its markers. Nothing is written.
 
 The endpoint is neither atomic nor idempotent: a repeated request creates a
 second item. A consumer that loses the response cannot tell whether the item was

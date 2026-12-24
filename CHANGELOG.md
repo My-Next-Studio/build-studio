@@ -21,6 +21,19 @@ that move underneath you without your having edited anything.
 
 ---
 
+## 2026-12-24 — Backlog contract: an item needs a release or a position
+
+### Fixed
+
+- **`docs/backlog-api-contract.md` said `release` was optional** on
+  `POST /api/backlog/items`. The server answers 400 when `release`,
+  `after` and `before` are all missing, and the contract now says so. No behaviour
+  changed.
+
+### Upgrade steps
+
+Nothing to do.
+
 ## 2026-12-23 — Other applications can hand in support reports from a product's users
 
 ### Added
