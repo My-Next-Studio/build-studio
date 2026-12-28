@@ -205,6 +205,107 @@ test('what a failed command left behind is reported, not removed', async () => {
   assert.match(fs.readFileSync(r.logFile, 'utf8'), /left in the working tree/);
 });
 
+// ── a local branch that is behind origin ─────────────────────────────────────
+
+/** Commit to origin from a second clone, the way another worktree or a PR does. */
+function pushFromElsewhere(p, files) {
+  const other = path.join(p.base, 'other');
+  if (!fs.existsSync(other)) {
+    git(p.base, 'clone', p.remote, other);
+    git(other, 'config', 'user.email', 'o@t.local'); git(other, 'config', 'user.name', 'O');
+  }
+  for (const [name, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(other, name)), { recursive: true });
+    fs.writeFileSync(path.join(other, name), text);
+  }
+  git(other, 'add', '-A'); git(other, 'commit', '-m', 'from elsewhere'); git(other, 'push', 'origin', 'main');
+}
+const subjects = (p) => git(p.remote, 'log', '--format=%s', 'main').trim().split('\n');
+const STAGED = 'docs/marketing/content/staged';
+
+test('a branch behind origin is updated first, and uncommitted work survives', async () => {
+  const p = makeProject();
+  pushFromElsewhere(p, { 'app.txt': 'new\n' });
+  fs.writeFileSync(path.join(p.root, 'scripts/notes.txt'), 'mid-edit\n');
+  const r = await publish(p, cp.scanStaged(p.root, STAGED)[0]);
+  assert.equal(r.state, 'published', r.reason);
+  assert.ok(subjects(p).includes('from elsewhere'));
+  assert.match(subjects(p)[0], /^content: publish/);
+  assert.equal(fs.readFileSync(path.join(p.root, 'scripts/notes.txt'), 'utf8'), 'mid-edit\n');
+});
+
+test('unpushed local commits are replayed on top of origin, with tracked edits kept', async () => {
+  const p = makeProject();
+  fs.writeFileSync(path.join(p.root, 'local.txt'), 'one\n');
+  git(p.root, 'add', '-A'); git(p.root, 'commit', '-m', 'local work');
+  fs.writeFileSync(path.join(p.root, 'local.txt'), 'one\ntwo\n');
+  pushFromElsewhere(p, { 'app.txt': 'new\n' });
+  const r = await publish(p, cp.scanStaged(p.root, STAGED)[0]);
+  assert.equal(r.state, 'published', r.reason);
+  assert.ok(subjects(p).includes('from elsewhere') && subjects(p).includes('local work'));
+  assert.equal(fs.readFileSync(path.join(p.root, 'local.txt'), 'utf8'), 'one\ntwo\n');
+  assert.equal(git(p.remote, 'show', 'main:local.txt'), 'one\n', 'the uncommitted edit is not published');
+});
+
+test('a real conflict stops the publish before anything is touched', async () => {
+  const p = makeProject();
+  fs.writeFileSync(path.join(p.root, 'app.txt'), 'mine\n');
+  git(p.root, 'add', '-A'); git(p.root, 'commit', '-m', 'local work');
+  pushFromElsewhere(p, { 'app.txt': 'theirs\n' });
+  const head = git(p.root, 'rev-parse', 'HEAD');
+  const r = await publish(p, cp.scanStaged(p.root, STAGED)[0]);
+  assert.equal(r.state, 'failed');
+  assert.match(r.reason, /nothing was published.*behind origin\/main/);
+  assert.equal(git(p.root, 'rev-parse', 'HEAD'), head);
+  assert.equal(git(p.root, 'rev-parse', '--abbrev-ref', 'HEAD').trim(), 'main', 'no rebase left in progress');
+  assert.equal(fs.readFileSync(path.join(p.root, 'app.txt'), 'utf8'), 'mine\n');
+  assert.equal(fs.existsSync(path.join(p.root, 'content')), false, 'the command never ran');
+});
+
+test('an uncommitted file that origin also changed stops the publish and is named', async () => {
+  const p = makeProject();
+  pushFromElsewhere(p, { 'app.txt': 'theirs\n' });
+  fs.writeFileSync(path.join(p.root, 'app.txt'), 'mid-edit\n');
+  const r = await publish(p, cp.scanStaged(p.root, STAGED)[0]);
+  assert.equal(r.state, 'failed');
+  assert.match(r.reason, /uncommitted changes.*app\.txt/);
+  assert.equal(fs.readFileSync(path.join(p.root, 'app.txt'), 'utf8'), 'mid-edit\n');
+});
+
+test('a commit that lands while the command runs does not fail the push', async () => {
+  const p = makeProject();
+  pushFromElsewhere(p, { 'app.txt': 'first\n' });
+  const other = path.join(p.base, 'other');
+  const r = await publish(p, cp.scanStaged(p.root, STAGED)[0], {
+    command: `git -C '${other}' commit -q --allow-empty -m 'landed meanwhile' && git -C '${other}' push -q origin main && sh scripts/publish.sh`,
+  });
+  assert.equal(r.state, 'published', r.reason);
+  assert.match(subjects(p)[0], /^content: publish/);
+  assert.ok(subjects(p).includes('landed meanwhile'));
+});
+
+test('a post already published on origin is not published again', async () => {
+  const p = makeProject();
+  const done = POST('publish_date: "2026-09-01"\n').replace('status: "draft"', 'status: "published"');
+  pushFromElsewhere(p, { [`${STAGED}/a-post.md`]: done, [`${STAGED}/a-post.sv.md`]: done });
+  const r = await publish(p, cp.scanStaged(p.root, STAGED)[0]);
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /already published/);
+  assert.equal(subjects(p)[0], 'from elsewhere');
+});
+
+test('a post rescheduled on origin waits for its new date', async () => {
+  const p = makeProject();
+  const later = POST('publish_date: "2099-01-01"\n');
+  pushFromElsewhere(p, { [`${STAGED}/a-post.md`]: later, [`${STAGED}/a-post.sv.md`]: later });
+  const r = await cp.publishPost({
+    projectRoot: p.root, statePath: p.statePath, logsPath: p.logsPath, defaultBranch: 'main',
+    cfg: cfgFor(), post: cp.scanStaged(p.root, STAGED)[0], trigger: 'schedule',
+  });
+  assert.equal(r.state, 'deferred');
+  assert.equal(subjects(p)[0], 'from elsewhere');
+});
+
 // ── after_push_command: for a project whose push does not deploy ─────────────
 
 test('after_push_command runs after the push, and sees the pushed commit', async () => {

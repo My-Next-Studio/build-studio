@@ -211,8 +211,8 @@ function run(cmd, args, opts = {}) {
 
 const git = (cwd, args) => run('git', args, { cwd });
 
-async function changedPaths(cwd) {
-  const r = await git(cwd, ['status', '--porcelain', '-z', '--untracked-files=all']);
+async function changedPaths(cwd, extraArgs = []) {
+  const r = await git(cwd, ['status', '--porcelain', '-z', '--untracked-files=all', ...extraArgs]);
   if (r.code !== 0) return new Set();
   // -z records are `XY <path>\0`; a rename adds a second `\0<orig>` we skip.
   const out = new Set();
@@ -224,6 +224,58 @@ async function changedPaths(cwd) {
     if (rec[0] === 'R' || rec[0] === 'C') i++;
   }
   return out;
+}
+
+/**
+ * Put the local default branch on top of what origin has, so the publish commit
+ * can be pushed. Work reaches origin from other clones, worktrees and merged
+ * PRs, so a local branch that is behind is normal rather than an error.
+ *
+ * It never leaves the tree half-merged: a conflicting rebase is aborted, and it
+ * is not started at all when an incoming commit touches a file that has
+ * uncommitted changes. Those edits belong to somebody, and re-applying them over
+ * a changed file could leave conflict markers in it.
+ *
+ * An unreachable origin is not reported here. The push that follows fails for
+ * the same reason and says so.
+ *
+ * @returns {Promise<{ok:boolean, moved:boolean, reason?:string}>}
+ */
+async function syncWithOrigin(cwd, branch, say) {
+  const upstream = `origin/${branch}`;
+  const fetched = await git(cwd, ['fetch', 'origin', branch]);
+  if (fetched.code !== 0) {
+    say('--- fetch failed, continuing without it ---'); say(fetched.stderr.trimEnd());
+    return { ok: true, moved: false };
+  }
+  const counts = await git(cwd, ['rev-list', '--left-right', '--count', `HEAD...${upstream}`]);
+  const [ahead, behind] = counts.stdout.trim().split(/\s+/).map(Number);
+  if (counts.code !== 0 || !behind) return { ok: true, moved: false };
+  say(`--- ${branch} is ${behind} commit(s) behind ${upstream}, ${ahead} ahead: updating ---`);
+
+  const incoming = await git(cwd, ['diff', '--name-only', '--no-renames', '-z', `HEAD...${upstream}`]);
+  if (incoming.code !== 0) {
+    say(incoming.stderr.trimEnd());
+    return { ok: false, moved: false, reason: `could not compare ${branch} with ${upstream} — see log` };
+  }
+  const dirty = await changedPaths(cwd, ['--no-renames']);
+  const overlap = incoming.stdout.split('\0').filter((p) => p && dirty.has(p));
+  if (overlap.length) {
+    overlap.forEach((p) => say(`  uncommitted here and changed on origin: ${p}`));
+    return { ok: false, moved: false, reason: `${branch} is behind ${upstream}, and these files have uncommitted changes that the update would touch: ${overlap.join(', ')}` };
+  }
+
+  // Fast-forward when there is nothing local to replay: it leaves the index and
+  // every uncommitted file alone.
+  const r = ahead
+    ? await git(cwd, ['rebase', '--autostash', '--rebase-merges', upstream])
+    : await git(cwd, ['merge', '--ff-only', upstream]);
+  say(r.stdout.trimEnd()); say(r.stderr.trimEnd());
+  if (r.code !== 0) {
+    if (ahead) await git(cwd, ['rebase', '--abort']);
+    return { ok: false, moved: false, reason: `${branch} is behind ${upstream} and could not be updated automatically — see log` };
+  }
+  return { ok: true, moved: true };
 }
 
 /**
@@ -274,6 +326,22 @@ async function publishPost({ projectRoot, statePath, logsPath, defaultBranch, cf
   const branch = head.stdout.trim();
   if (head.code !== 0 || branch !== defaultBranch) {
     return finish({ ok: false, state: 'deferred', reason: `working tree is on "${branch || '?'}", not ${defaultBranch} — waiting for the run to finish` });
+  }
+
+  // Before the command runs, so a conflict stops the publish while there is
+  // still nothing to undo.
+  const sync = await syncWithOrigin(projectRoot, defaultBranch, say);
+  if (!sync.ok) return finish({ ok: false, state: 'failed', reason: `nothing was published: ${sync.reason}` });
+  if (sync.moved) {
+    // The post was read before the update, which may have changed it.
+    const fresh = scanStaged(projectRoot, cfg.staged_dir).find((p) => p.id === post.id);
+    if (!fresh || fresh.status === 'published') {
+      return finish({ ok: false, state: 'failed', reason: `nothing was published: on origin this post is ${fresh ? 'already published' : 'no longer staged'}` });
+    }
+    if (trigger !== 'manual' && !isDue(fresh, now, cfg.publish_time)) {
+      return finish({ ok: false, state: 'deferred', reason: 'the post was rescheduled on origin' });
+    }
+    post = fresh;
   }
 
   // The history file is machine-local (it carries absolute log paths). Ignore it
@@ -335,8 +403,15 @@ async function publishPost({ projectRoot, statePath, logsPath, defaultBranch, cf
   say(commit.stdout.trimEnd()); say(commit.stderr.trimEnd());
   if (commit.code !== 0) return finish({ ok: false, state: 'failed', reason: 'git commit failed — see log', urls: Object.fromEntries(urls) });
 
-  const push = await git(projectRoot, ['push', 'origin', defaultBranch]);
-  say('--- push ---'); say(push.stdout.trimEnd()); say(push.stderr.trimEnd());
+  const pushOnce = async () => {
+    const p = await git(projectRoot, ['push', 'origin', defaultBranch]);
+    say('--- push ---'); say(p.stdout.trimEnd()); say(p.stderr.trimEnd());
+    return p;
+  };
+  let push = await pushOnce();
+  // Something can land on origin while the command runs. Only then is a second
+  // push different from the first.
+  if (push.code !== 0 && (await syncWithOrigin(projectRoot, defaultBranch, say)).moved) push = await pushOnce();
   if (push.code !== 0) {
     // Committed locally but not live. Say so precisely: retrying the COMMAND
     // would double-publish; the remedy is a push.

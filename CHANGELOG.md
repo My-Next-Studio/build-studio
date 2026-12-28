@@ -21,6 +21,32 @@ that move underneath you without your having edited anything.
 
 ---
 
+## 2026-12-28 — Publishing no longer fails when the local branch is behind
+
+### Fixed
+
+- **A scheduled or manual publish ended in `push-failed` when origin had commits
+  the local clone lacked.** The post was committed locally and marked published,
+  but never reached the site. Publishing now updates the default branch from
+  origin first, and once more if something lands while the publish command runs.
+
+### Changed
+
+- **With `content_publishing` enabled, a publish now fetches and updates the
+  local default branch.** It fast-forwards, or rebases unpushed local commits on
+  top of origin. Uncommitted files are kept. If there is a conflict, or origin
+  changed a file you have uncommitted edits in, nothing is published, the working
+  tree is left as it was and the reason is shown on the post.
+- A post that turns out to be published, removed or rescheduled on origin is not
+  published from the older local copy.
+
+### Upgrade steps
+
+**In Build Studio** — sync project-server into the app
+(`cd packages/desktop && node inject-resources.js --sync-only`) and restart.
+
+**In each managed project** — nothing to do.
+
 ## 2026-12-24 — Backlog contract: an item needs a release or a position
 
 ### Fixed
