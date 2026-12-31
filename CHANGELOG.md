@@ -21,6 +21,50 @@ that move underneath you without your having edited anything.
 
 ---
 
+## 2026-12-31 — Security updates for the terminal connection, YAML reading and packaging
+
+### Fixed
+
+- **A malformed or oversized message could crash or freeze a project-server**
+  through the WebSocket library behind the terminals (`ws`, now 8.23.4). The
+  servers listen on this machine only by default and refuse connections from
+  other web pages, so the exposure was small unless you set
+  `BUILD_STUDIO_LISTEN_HOST`.
+- **A crafted YAML file could make a project-server hang** while reading config,
+  presets or backlog items (`js-yaml`, now 4.3.3).
+- **Unpacking a malicious archive while packaging the app could write outside
+  the target folder** (`tar`, now 8.2.3). This is build tooling only and is not
+  part of the installed app.
+
+### Changed
+
+- **Packaging the desktop app now needs a newer Node.** `tar` 8 and `node-gyp` 13
+  ask for Node 22.22.2+, 24.15+ or 26+. Other versions print `EBADENGINE`
+  warnings during `npm install`; they are warnings, not errors.
+
+### Upgrade steps
+
+**In Build Studio** — run `npm install`, rebuild the hub (`npx next build` in
+`packages/hub`), run the full inject (`node inject-resources.js` in
+`packages/desktop`) and restart. `--sync-only` is **not** enough this time: it
+does not replace libraries that are already in the app.
+
+**In each managed project** — nothing to do.
+
+### Known issues
+
+- Two medium `minimatch` alerts remain (GHSA-g3hv-75wg-m249 and
+  GHSA-c859-jr93-m5j4), as does one for `semver` (GHSA-rfgr-cjwv-66j6). They come
+  from `electron-builder` 26, are used only when packaging, and are fixed in
+  version 27, which is still an alpha.
+
+### Notes for forks
+
+- Keep the `tar` and `node-gyp` entries in the root `overrides` together.
+  `node-gyp` 12 fails with "extract needs input or file" on `tar` 8. Drop
+  them only when `electron-builder` and `@electron/rebuild` ask for those versions
+  themselves.
+
 ## 2026-12-28 — Publishing no longer fails when the local branch is behind
 
 ### Fixed
